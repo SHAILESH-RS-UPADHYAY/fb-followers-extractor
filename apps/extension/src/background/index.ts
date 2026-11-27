@@ -93,20 +93,21 @@ async function injectAndBeginScan(tabId: number, state: PersistedRunState): Prom
   const target = state.targets[state.targetIndex];
   if (!target || !state.runId) return;
 
+  const runningState = await saveRunState({
+    ...state,
+    status: "running",
+    blockReason: null,
+    blockDetail: null,
+    lastError: null,
+  });
+  await broadcastState(runningState);
+
   await injectMainWorldHook(tabId);
 
   await chrome.scripting.executeScript({
     target: { tabId },
     files: [contentExtractorPath],
   });
-
-  const runningState = await saveRunState({
-    ...state,
-    status: "running",
-    blockReason: null,
-    blockDetail: null,
-  });
-  await broadcastState(runningState);
 
   await sendTabMessageWithRetry(tabId, {
     type: "BEGIN_TARGET_SCAN",
@@ -120,6 +121,11 @@ async function injectAndBeginScan(tabId: number, state: PersistedRunState): Prom
   });
 }
 
+function urlsMatchSameTarget(currentUrl: string | undefined, targetUrl: string): boolean {
+  if (!currentUrl) return false;
+  return currentUrl.replace(/\/+$/, "") === targetUrl.replace(/\/+$/, "");
+}
+
 async function navigateToTarget(state: PersistedRunState): Promise<void> {
   const target = state.targets[state.targetIndex];
   if (!target) {
@@ -130,12 +136,31 @@ async function navigateToTarget(state: PersistedRunState): Promise<void> {
   }
 
   let tabId = state.activeTabId;
-  if (tabId !== null) {
+  let currentTabUrl: string | undefined;
+  let currentTabStatus: string | undefined;
+
+  // Prefer the currently active Facebook tab if it already matches the target URL,
+  // otherwise reuse tracked tabId if valid.
+  const [focusedTab] = await chrome.tabs.query({ active: true, lastFocusedWindow: true });
+  if (focusedTab?.id && urlsMatchSameTarget(focusedTab.url, target.targetUrl)) {
+    tabId = focusedTab.id;
+    currentTabUrl = focusedTab.url;
+    currentTabStatus = focusedTab.status;
+  } else if (tabId !== null) {
     try {
-      await chrome.tabs.get(tabId);
+      const existing = await chrome.tabs.get(tabId);
+      currentTabUrl = existing.url;
+      currentTabStatus = existing.status;
     } catch {
       tabId = null;
     }
+  }
+
+  // If still no tracked tab exists, check if the active tab is on Facebook
+  if (tabId === null && focusedTab?.id && focusedTab.url?.includes("facebook.com")) {
+    tabId = focusedTab.id;
+    currentTabUrl = focusedTab.url;
+    currentTabStatus = focusedTab.status;
   }
 
   // Create at about:blank first and persist activeTabId + status BEFORE navigating
@@ -143,6 +168,8 @@ async function navigateToTarget(state: PersistedRunState): Promise<void> {
   if (tabId === null) {
     const tab = await chrome.tabs.create({ url: "about:blank", active: true });
     tabId = tab.id ?? null;
+    currentTabUrl = "about:blank";
+    currentTabStatus = "loading";
   }
 
   const next = await saveRunState({
@@ -151,11 +178,27 @@ async function navigateToTarget(state: PersistedRunState): Promise<void> {
     status: "navigating",
     blockReason: null,
     blockDetail: null,
+    lastError: null,
   });
   await chrome.alarms.create(HEARTBEAT_ALARM, { periodInMinutes: 1 });
   await broadcastState(next);
 
   if (tabId !== null) {
+    if (urlsMatchSameTarget(currentTabUrl, target.targetUrl) && currentTabStatus === "complete") {
+      try {
+        await injectAndBeginScan(tabId, next);
+      } catch (err) {
+        const failed = await saveRunState({
+          ...next,
+          status: "failed",
+          lastError: scrubSensitiveText(
+            err instanceof Error ? err.message : "Failed to inject extractor scripts"
+          ),
+        });
+        await broadcastState(failed);
+      }
+      return;
+    }
     await chrome.tabs.update(tabId, { url: target.targetUrl, active: true });
   }
 }

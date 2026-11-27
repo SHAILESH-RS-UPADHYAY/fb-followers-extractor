@@ -95,6 +95,14 @@ export function LiveProgressPanel({
             {activeTarget.targetUrl}
           </p>
         )}
+        {runState.status === "failed" && runState.lastError && (
+          <div
+            role="alert"
+            className="rounded-md border border-[#F5C6C7] bg-[#FDEBEC] px-2.5 py-1.5 text-[11px] text-[#992B29]"
+          >
+            {runState.lastError}
+          </div>
+        )}
       </div>
 
       {(isActive || runState.status === "paused") && (

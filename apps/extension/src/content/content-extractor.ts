@@ -11,7 +11,7 @@ import type { ExtensionMessage } from "../shared/messages";
 
 declare global {
   interface Window {
-    __fbExtContentBound?: boolean;
+    __fbExtContentCleanup?: () => void;
   }
 }
 
@@ -37,6 +37,9 @@ interface ActiveScanSession {
   seenUrls: Set<string>;
 }
 
+// Clean up any stale listener/session from a previous extension reload
+window.__fbExtContentCleanup?.();
+
 let activeSession: ActiveScanSession | null = null;
 
 function randomBetween(min: number, max: number): number {
@@ -49,6 +52,65 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+function profilePathKey(href: string): string {
+  try {
+    const u = new URL(href);
+    if (u.pathname.toLowerCase() === "/profile.php") {
+      return `/profile.php?id=${u.searchParams.get("id") ?? ""}`;
+    }
+    return u.pathname.replace(/\/+$/, "").toLowerCase();
+  } catch {
+    return href;
+  }
+}
+
+function findCardContainerForAnchor(anchor: HTMLAnchorElement): Element | null {
+  const explicitCard = anchor.closest('[role="listitem"], article, li');
+  if (explicitCard) return explicitCard;
+
+  const anchorKey = profilePathKey(anchor.href);
+  let current: Element | null = anchor.parentElement;
+  let best: Element | null = current;
+
+  for (let depth = 0; depth < 7 && current; depth++) {
+    if (current.getAttribute("role") === "main" || current === document.body) {
+      break;
+    }
+
+    const links = Array.from(current.querySelectorAll<HTMLAnchorElement>("a[href]")).filter((a) => {
+      const key = profilePathKey(a.href);
+      return key !== "/" && !key.startsWith("/#");
+    });
+
+    const distinctTargets = new Set(links.map((a) => profilePathKey(a.href)));
+    if (distinctTargets.size > 1 && !distinctTargets.has(anchorKey)) {
+      break;
+    }
+    if (distinctTargets.size > 1) {
+      // Entered a shared grid row/container holding multiple distinct people
+      break;
+    }
+
+    best = current;
+    if (current.querySelector("img[src], image")) {
+      // Keep walking up one more level if the text lines are in a sibling column of the same single-profile card
+      const parent = current.parentElement;
+      if (parent && parent.getAttribute("role") !== "main" && parent !== document.body) {
+        const parentLinks = Array.from(parent.querySelectorAll<HTMLAnchorElement>("a[href]"));
+        const parentTargets = new Set(parentLinks.map((a) => profilePathKey(a.href)));
+        if (parentTargets.size <= 1) {
+          best = parent;
+        }
+      }
+      break;
+    }
+
+    current = current.parentElement;
+  }
+
+  return best;
+}
+
 function scanDomCandidates(): RawDomCandidate[] {
   const main = document.querySelector('[role="main"]') ?? document.body;
   if (!main) return [];
@@ -56,19 +118,21 @@ function scanDomCandidates(): RawDomCandidate[] {
   const anchors = Array.from(main.querySelectorAll<HTMLAnchorElement>("a[href]"));
   const candidates: RawDomCandidate[] = [];
   const visitedCards = new Set<Element>();
+  const visitedKeys = new Set<string>();
 
   for (const anchor of anchors) {
     const href = anchor.href;
     const title = (anchor.textContent ?? anchor.getAttribute("aria-label") ?? "").trim();
     if (!href || !title || title.length < 2) continue;
 
-    const card =
-      anchor.closest('[role="listitem"], [data-visualcompletion="ignore-dynamic"], article, li') ??
-      anchor.parentElement?.parentElement ??
-      anchor.parentElement;
-
+    const card = findCardContainerForAnchor(anchor);
     if (!card || visitedCards.has(card)) continue;
+
+    const key = profilePathKey(href);
+    if (visitedKeys.has(key)) continue;
+
     visitedCards.add(card);
+    visitedKeys.add(key);
 
     const imgEl = card.querySelector<HTMLImageElement>("img[src]");
     const svgImg = card.querySelector<SVGImageElement>("image");
@@ -92,7 +156,7 @@ function scanDomCandidates(): RawDomCandidate[] {
       }
     }
 
-    const rawLines = (card.textContent ?? "")
+    const rawLines = ((card as HTMLElement).innerText ?? card.textContent ?? "")
       .split(/\r?\n/)
       .map((line) => line.trim())
       .filter((line) => {
@@ -231,53 +295,69 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
   }
 }
 
-if (!window.__fbExtContentBound) {
-  window.__fbExtContentBound = true;
+const handleWindowMessage = (event: MessageEvent) => {
+  if (event.source !== window || event.origin !== window.location.origin) return;
+  const data = event.data as { source?: string; payloadText?: string } | null;
+  if (!data || data.source !== HOOK_SOURCE || typeof data.payloadText !== "string") return;
+  if (!activeSession || activeSession.stopped) return;
 
-  window.addEventListener("message", (event: MessageEvent) => {
-    if (event.source !== window || event.origin !== window.location.origin) return;
-    const data = event.data as { source?: string; payloadText?: string } | null;
-    if (!data || data.source !== HOOK_SOURCE || typeof data.payloadText !== "string") return;
-    if (!activeSession || activeSession.stopped) return;
-
-    const records = extractRecordsFromGraphqlPayload(data.payloadText, {
-      followType: activeSession.target.followType,
-      sourceInput: activeSession.target.sourceInput,
-      sourceUrl: activeSession.target.targetUrl,
-      extractedAt: new Date().toISOString(),
-    });
-    emitUniqueRecords(activeSession, records);
+  const records = extractRecordsFromGraphqlPayload(data.payloadText, {
+    followType: activeSession.target.followType,
+    sourceInput: activeSession.target.sourceInput,
+    sourceUrl: activeSession.target.targetUrl,
+    extractedAt: new Date().toISOString(),
   });
+  emitUniqueRecords(activeSession, records);
+};
 
-  chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
-    if (message.type === "BEGIN_TARGET_SCAN") {
-      if (activeSession) activeSession.stopped = true;
+const handleRuntimeMessage = (
+  message: ExtensionMessage,
+  _sender: chrome.runtime.MessageSender,
+  sendResponse: (response?: unknown) => void
+) => {
+  if (message.type === "BEGIN_TARGET_SCAN") {
+    if (activeSession) activeSession.stopped = true;
 
-      const session: ActiveScanSession = {
-        runId: message.payload.runId,
-        target: message.payload.target,
-        scrollDelayMinMs: message.payload.scrollDelayMinMs,
-        scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
-        maxIdleScrolls: message.payload.maxIdleScrolls,
-        stopped: false,
-        seenUrls: new Set<string>(),
-      };
-      activeSession = session;
-      window.postMessage({ source: "fb-ext-content-ready" }, window.location.origin);
-      void runScrollLoop(session);
-      sendResponse({ ok: true });
-      return true;
+    const session: ActiveScanSession = {
+      runId: message.payload.runId,
+      target: message.payload.target,
+      scrollDelayMinMs: message.payload.scrollDelayMinMs,
+      scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
+      maxIdleScrolls: message.payload.maxIdleScrolls,
+      stopped: false,
+      seenUrls: new Set<string>(),
+    };
+    activeSession = session;
+    window.postMessage({ source: "fb-ext-content-ready" }, window.location.origin);
+    void runScrollLoop(session);
+    sendResponse({ ok: true });
+    return true;
+  }
+
+  if (message.type === "STOP_SCAN") {
+    if (activeSession) {
+      activeSession.stopped = true;
+      activeSession = null;
     }
+    sendResponse({ ok: true });
+    return true;
+  }
 
-    if (message.type === "STOP_SCAN") {
-      if (activeSession) {
-        activeSession.stopped = true;
-        activeSession = null;
-      }
-      sendResponse({ ok: true });
-      return true;
-    }
+  return false;
+};
 
-    return false;
-  });
-}
+window.addEventListener("message", handleWindowMessage);
+chrome.runtime.onMessage.addListener(handleRuntimeMessage);
+
+window.__fbExtContentCleanup = () => {
+  if (activeSession) {
+    activeSession.stopped = true;
+    activeSession = null;
+  }
+  window.removeEventListener("message", handleWindowMessage);
+  try {
+    chrome.runtime.onMessage.removeListener(handleRuntimeMessage);
+  } catch {
+    // Previous extension context may already be invalidated after reload
+  }
+};

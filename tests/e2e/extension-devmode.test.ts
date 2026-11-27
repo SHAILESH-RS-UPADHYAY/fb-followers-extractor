@@ -207,4 +207,97 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
       await context.close();
     }
   }, 60000);
+
+  it("extracts Facebook-style 2-column grid cards with avatar+mutuals and succeeds on same-tab re-run", async () => {
+    const distDir = path.resolve(process.cwd(), "apps/extension/dist");
+    const userDataDir = path.join(tempDir, "chrome-profile-grid");
+    const downloadsDir = path.join(tempDir, "downloads-grid");
+    fs.mkdirSync(downloadsDir, { recursive: true });
+
+    const gridHtml = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /></head>
+<body>
+  <main role="main">
+    <a href="/DKShivakumar.official">1.6M followers</a>
+    <a href="/l.php?u=https%3A%2F%2Fexample.com">Learn more</a>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+      <div style="display:flex;gap:12px;">
+        <a href="/ashok.negi.1069"><img src="https://example.com/ashok.jpg" /></a>
+        <div>
+          <a href="/ashok.negi.1069"><span>Ashok Negi</span></a>
+          <div>13 mutual friends</div>
+        </div>
+        <div role="button" aria-label="More">...</div>
+      </div>
+      <div style="display:flex;gap:12px;">
+        <a href="/ASHARMA143"><img src="https://example.com/amit.jpg" /></a>
+        <div>
+          <a href="/ASHARMA143"><span>Amit Sharma</span></a>
+          <div>2 mutual friends</div>
+        </div>
+        <div role="button" aria-label="More">...</div>
+      </div>
+    </div>
+  </main>
+</body></html>`;
+
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      channel: "chromium",
+      headless: true,
+      downloadsPath: downloadsDir,
+      args: [
+        `--disable-extensions-except=${distDir}`,
+        `--load-extension=${distDir}`,
+      ],
+    });
+
+    try {
+      await context.route("https://www.facebook.com/**", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: gridHtml,
+        });
+      });
+
+      let [sw] = context.serviceWorkers();
+      if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
+      const extensionId = new URL(sw.url()).hostname;
+
+      const fbPage = await context.newPage();
+      await fbPage.goto("https://www.facebook.com/DKShivakumar.official/followers", {
+        waitUntil: "domcontentloaded",
+      });
+
+      const sidePanelPage = await context.newPage();
+      await sidePanelPage.goto(`chrome-extension://${extensionId}/src/sidepanel/index.html`, {
+        waitUntil: "domcontentloaded",
+      });
+
+      await sidePanelPage
+        .getByLabel("Profile Links, Usernames, or IDs")
+        .fill("https://www.facebook.com/DKShivakumar.official/followers");
+
+      // Run #1 on already-open same URL tab
+      await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
+      await sidePanelPage
+        .getByRole("button", { name: /Chunks \(1\)/i })
+        .waitFor({ state: "visible", timeout: 35000 });
+
+      // Run #2 immediately again on the SAME tab (verifies re-injection cleanup & same-URL path)
+      await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
+      await sidePanelPage
+        .getByRole("button", { name: /Chunks \(1\)/i })
+        .waitFor({ state: "visible", timeout: 35000 });
+
+      await sidePanelPage.getByRole("button", { name: /Chunks \(1\)/i }).click();
+      await sidePanelPage.getByRole("button", { name: /Preview/i }).first().click();
+      await sidePanelPage.getByText("Ashok Negi", { exact: true }).waitFor({ state: "visible" });
+      await sidePanelPage.getByText("13 mutual", { exact: true }).waitFor({ state: "visible" });
+      await sidePanelPage.getByText("Amit Sharma", { exact: true }).waitFor({ state: "visible" });
+      await sidePanelPage.getByText("2 mutual", { exact: true }).waitFor({ state: "visible" });
+    } finally {
+      await context.close();
+    }
+  }, 90000);
 });
