@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   canonicalizeProfileUrl,
+  expandBulkInputs,
   extractUsernameFromUrl,
   normalizeTargetInput,
   parseBulkInputs,
@@ -76,5 +77,16 @@ describe("parseBulkInputs & profile helpers", () => {
     expect(url).toBe("https://www.facebook.com/john.doe");
     expect(extractUsernameFromUrl(url)).toBe("john.doe");
     expect(extractUsernameFromUrl("https://www.facebook.com/profile.php?id=12345")).toBeNull();
+  });
+
+  it("expands followSelection 'both' into followers and following targets", () => {
+    const expanded = expandBulkInputs("@nasa\n10000123456", "both");
+    expect(expanded.invalid).toHaveLength(0);
+    expect(expanded.valid.map((t) => t.targetUrl)).toEqual([
+      "https://www.facebook.com/nasa/followers",
+      "https://www.facebook.com/nasa/following",
+      "https://www.facebook.com/profile.php?id=10000123456&sk=followers",
+      "https://www.facebook.com/profile.php?id=10000123456&sk=following",
+    ]);
   });
 });

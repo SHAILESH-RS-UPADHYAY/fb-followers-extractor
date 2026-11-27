@@ -1,7 +1,6 @@
 node_modules/
 dist/
-storage/datasets/
-storage/browser-profile/
+storage/
 .superpowers/
 .env
 *.log

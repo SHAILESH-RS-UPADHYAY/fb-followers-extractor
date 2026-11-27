@@ -18,4 +18,9 @@ Created: 2026-11-27 13:02 IST
 ## Progress Log
 - [x] **2026-11-27 12:58 IST** — Installed `chrome-extensions` and `crxjs` skills from `skills.sh`; committed design spec at `docs/superpowers/specs/2026-11-27-fb-followers-extractor-design.md`.
 - [x] **2026-11-27 13:01 IST** — Refined spec for bare profile names / `@handles` / numeric IDs and rich structured follower fields (18 CSV columns + metadata JSON); wrote TDD implementation plan at `docs/superpowers/plans/2026-11-27-fb-followers-extractor.md`.
-- [ ] **In Progress** — Building and verifying `packages/core`, `apps/extension`, `apps/cli`, and Playwright E2E test suites.
+- [x] **2026-11-27 13:04 IST** — Implemented `packages/core` (`url.ts`, `sanitizer.ts`, `graphql-parser.ts`, `dom-parser.ts`, `chunk-manager.ts`, `exporter.ts`); 22 unit tests passing across 6 core suites.
+- [x] **2026-11-27 13:10 IST** — Built Chrome Extension MV3 (`apps/extension`) with CRXJS + Vite + React 19 + Tailwind v4, Side Panel UI (`Extract`, `Chunks`, `Runs`, `RowPreviewModal`, `GateAlertBanner`), IndexedDB chunk persistence, quick follower-limit presets (`All`, `500`, `1K`, `2.5K`, `5K`, `10K`), and generated PNG icons (`16x16`, `48x48`, `128x128`).
+- [x] **2026-11-27 13:16 IST** — Implemented Playwright CLI runner (`apps/cli`), verified `10,000` follower extraction & 10x1K JSON/CSV chunk validation in `tests/core/scale-validation.test.ts` and `tests/e2e/cli-extraction.test.ts`, and verified 380px Side Panel UI in `tests/e2e/sidepanel-ui.test.ts`.
+- [x] **2026-11-27 13:20 IST** — Registered `document_start` MAIN-world GraphQL observer + Blob `chrome.downloads` export; verified real Chrome Developer Mode unpacked extension (`tests/e2e/extension-devmode.test.ts`) extracting 1,000 followers across 2 chunks and downloading valid UTF-8 BOM CSV + JSON files.
+- [x] **2026-11-27 13:21 IST** — Smoke-tested `https://www.facebook.com/DKShivakumar.official/followers` in unauthenticated headless Playwright CLI; confirmed gate detector safely transitions to `status: "blocked"` (`blockReason: "login_wall"`) without bypassing auth. Added `INIT_CWD` resolution fix in `apps/cli/src/cli.ts` and wrote `README.md`.
+

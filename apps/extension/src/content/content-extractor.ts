@@ -1,0 +1,263 @@
+import {
+  detectAccessGate,
+  extractRecordsFromDomCandidates,
+  extractRecordsFromGraphqlPayload,
+  scrubSensitiveText,
+  type FollowerRecord,
+  type NormalizedTarget,
+  type RawDomCandidate,
+} from "@fb-extractor/core";
+import type { ExtensionMessage } from "../shared/messages";
+
+declare global {
+  interface Window {
+    __fbExtContentBound?: boolean;
+  }
+}
+
+const HOOK_SOURCE = "fb-ext-main-hook";
+const ACTION_BUTTON_LABELS = new Set([
+  "follow",
+  "following",
+  "add friend",
+  "cancel request",
+  "message",
+  "friends",
+  "remove",
+  "more",
+]);
+
+interface ActiveScanSession {
+  runId: string;
+  target: NormalizedTarget;
+  scrollDelayMinMs: number;
+  scrollDelayMaxMs: number;
+  maxIdleScrolls: number;
+  stopped: boolean;
+  seenUrls: Set<string>;
+}
+
+let activeSession: ActiveScanSession | null = null;
+
+function randomBetween(min: number, max: number): number {
+  const low = Math.max(400, Math.min(min, max));
+  const high = Math.max(low, max);
+  return Math.floor(low + Math.random() * (high - low));
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function scanDomCandidates(): RawDomCandidate[] {
+  const main = document.querySelector('[role="main"]') ?? document.body;
+  if (!main) return [];
+
+  const anchors = Array.from(main.querySelectorAll<HTMLAnchorElement>("a[href]"));
+  const candidates: RawDomCandidate[] = [];
+  const visitedCards = new Set<Element>();
+
+  for (const anchor of anchors) {
+    const href = anchor.href;
+    const title = (anchor.textContent ?? anchor.getAttribute("aria-label") ?? "").trim();
+    if (!href || !title || title.length < 2) continue;
+
+    const card =
+      anchor.closest('[role="listitem"], [data-visualcompletion="ignore-dynamic"], article, li') ??
+      anchor.parentElement?.parentElement ??
+      anchor.parentElement;
+
+    if (!card || visitedCards.has(card)) continue;
+    visitedCards.add(card);
+
+    const imgEl = card.querySelector<HTMLImageElement>("img[src]");
+    const svgImg = card.querySelector<SVGImageElement>("image");
+    const image =
+      imgEl?.src ??
+      svgImg?.getAttribute("xlink:href") ??
+      svgImg?.getAttribute("href") ??
+      null;
+
+    const isVerified = Boolean(
+      card.querySelector('[aria-label*="Verified"], svg[aria-label*="Verified"], [data-verified="true"]')
+    );
+
+    let actionLabel: string | null = null;
+    const buttons = Array.from(card.querySelectorAll<HTMLElement>('button, [role="button"]'));
+    for (const btn of buttons) {
+      const label = (btn.getAttribute("aria-label") ?? btn.textContent ?? "").trim();
+      if (label && ACTION_BUTTON_LABELS.has(label.toLowerCase())) {
+        actionLabel = label;
+        break;
+      }
+    }
+
+    const rawLines = (card.textContent ?? "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => {
+        if (!line || line === title) return false;
+        if (ACTION_BUTTON_LABELS.has(line.toLowerCase())) return false;
+        return line.length <= 160;
+      });
+
+    candidates.push({
+      href,
+      title,
+      image,
+      subtitleLines: rawLines.slice(0, 4),
+      isVerified,
+      actionLabel,
+    });
+  }
+
+  return candidates;
+}
+
+function emitUniqueRecords(session: ActiveScanSession, records: FollowerRecord[]): number {
+  const fresh: FollowerRecord[] = [];
+  for (const record of records) {
+    const key = record.profileId || record.url;
+    if (session.seenUrls.has(key)) continue;
+    session.seenUrls.add(key);
+    fresh.push(record);
+  }
+
+  if (fresh.length > 0) {
+    void chrome.runtime.sendMessage({
+      type: "EXTRACTED_BATCH",
+      payload: {
+        runId: session.runId,
+        targetUrl: session.target.targetUrl,
+        sourceInput: session.target.sourceInput,
+        followType: session.target.followType,
+        records: fresh,
+      },
+    } satisfies ExtensionMessage);
+  }
+  return fresh.length;
+}
+
+function checkGate(session: ActiveScanSession): boolean {
+  const hasLoginForm = Boolean(
+    document.querySelector('form[action*="login"], input[name="pass"], [name="login"]')
+  );
+  const bodyTextSnippet = (document.body?.innerText ?? "").slice(0, 2500);
+  const reason = detectAccessGate({
+    url: window.location.href,
+    hasLoginForm,
+    bodyTextSnippet,
+  });
+
+  if (reason) {
+    session.stopped = true;
+    void chrome.runtime.sendMessage({
+      type: "GATE_DETECTED",
+      payload: {
+        runId: session.runId,
+        reason,
+        detail: scrubSensitiveText(`Detected ${reason} on ${window.location.href}`),
+      },
+    } satisfies ExtensionMessage);
+    return true;
+  }
+  return false;
+}
+
+async function runScrollLoop(session: ActiveScanSession): Promise<void> {
+  await sleep(900);
+
+  let idleCycles = 0;
+  let lastHeight = document.documentElement.scrollHeight;
+
+  while (!session.stopped && activeSession === session) {
+    if (checkGate(session)) return;
+
+    const domRecords = extractRecordsFromDomCandidates(scanDomCandidates(), {
+      followType: session.target.followType,
+      sourceInput: session.target.sourceInput,
+      sourceUrl: session.target.targetUrl,
+      extractedAt: new Date().toISOString(),
+    });
+    const addedFromDom = emitUniqueRecords(session, domRecords);
+
+    window.scrollBy({
+      top: Math.max(420, Math.round(window.innerHeight * 0.85)),
+      behavior: "smooth",
+    });
+
+    await sleep(randomBetween(session.scrollDelayMinMs, session.scrollDelayMaxMs));
+    if (session.stopped || activeSession !== session) return;
+
+    const currentHeight = document.documentElement.scrollHeight;
+    if (currentHeight <= lastHeight && addedFromDom === 0) {
+      idleCycles++;
+    } else {
+      idleCycles = 0;
+      lastHeight = currentHeight;
+    }
+
+    if (idleCycles >= session.maxIdleScrolls) {
+      session.stopped = true;
+      void chrome.runtime.sendMessage({
+        type: "TARGET_EXHAUSTED",
+        payload: {
+          runId: session.runId,
+          targetUrl: session.target.targetUrl,
+        },
+      } satisfies ExtensionMessage);
+      return;
+    }
+  }
+}
+
+if (!window.__fbExtContentBound) {
+  window.__fbExtContentBound = true;
+
+  window.addEventListener("message", (event: MessageEvent) => {
+    if (event.source !== window || event.origin !== window.location.origin) return;
+    const data = event.data as { source?: string; payloadText?: string } | null;
+    if (!data || data.source !== HOOK_SOURCE || typeof data.payloadText !== "string") return;
+    if (!activeSession || activeSession.stopped) return;
+
+    const records = extractRecordsFromGraphqlPayload(data.payloadText, {
+      followType: activeSession.target.followType,
+      sourceInput: activeSession.target.sourceInput,
+      sourceUrl: activeSession.target.targetUrl,
+      extractedAt: new Date().toISOString(),
+    });
+    emitUniqueRecords(activeSession, records);
+  });
+
+  chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendResponse) => {
+    if (message.type === "BEGIN_TARGET_SCAN") {
+      if (activeSession) activeSession.stopped = true;
+
+      const session: ActiveScanSession = {
+        runId: message.payload.runId,
+        target: message.payload.target,
+        scrollDelayMinMs: message.payload.scrollDelayMinMs,
+        scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
+        maxIdleScrolls: message.payload.maxIdleScrolls,
+        stopped: false,
+        seenUrls: new Set<string>(),
+      };
+      activeSession = session;
+      window.postMessage({ source: "fb-ext-content-ready" }, window.location.origin);
+      void runScrollLoop(session);
+      sendResponse({ ok: true });
+      return true;
+    }
+
+    if (message.type === "STOP_SCAN") {
+      if (activeSession) {
+        activeSession.stopped = true;
+        activeSession = null;
+      }
+      sendResponse({ ok: true });
+      return true;
+    }
+
+    return false;
+  });
+}

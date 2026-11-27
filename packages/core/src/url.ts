@@ -1,4 +1,4 @@
-import type { FollowType, NormalizedTarget } from "./types";
+import type { FollowSelection, FollowType, NormalizedTarget } from "./types";
 
 const TRACKING_PARAMS = new Set([
   "fbclid",
@@ -274,6 +274,49 @@ export function parseBulkInputs(
         input: token,
         reason: err instanceof Error ? err.message : "Invalid input",
       });
+    }
+  }
+
+  return { valid, invalid };
+}
+
+/**
+ * Expands a bulk target string according to FollowSelection ("followers", "following", or "both").
+ */
+export function expandBulkInputs(
+  rawText: string,
+  selection: FollowSelection,
+  options: NormalizeOptions = {}
+): { valid: NormalizedTarget[]; invalid: Array<{ input: string; reason: string }> } {
+  if (selection !== "both") {
+    return parseBulkInputs(rawText, selection, options);
+  }
+
+  const tokens = rawText
+    .split(/[\r\n,]+/)
+    .map((entry) => entry.trim())
+    .filter(Boolean);
+
+  const valid: NormalizedTarget[] = [];
+  const seenUrls = new Set<string>();
+  const invalid: Array<{ input: string; reason: string }> = [];
+
+  for (const token of tokens) {
+    for (const ft of ["followers", "following"] as const) {
+      try {
+        const normalized = normalizeTargetInput(token, ft, options);
+        if (!seenUrls.has(normalized.targetUrl)) {
+          seenUrls.add(normalized.targetUrl);
+          valid.push(normalized);
+        }
+      } catch (err) {
+        if (ft === "followers") {
+          invalid.push({
+            input: token,
+            reason: err instanceof Error ? err.message : "Invalid input",
+          });
+        }
+      }
     }
   }
 

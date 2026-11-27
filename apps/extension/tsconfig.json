@@ -1,0 +1,12 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "jsx": "react-jsx",
+    "types": ["chrome", "vite/client", "@crxjs/vite-plugin/client"],
+    "baseUrl": ".",
+    "paths": {
+      "@fb-extractor/core": ["../../packages/core/src/index.ts"]
+    }
+  },
+  "include": ["src/**/*.ts", "src/**/*.tsx", "manifest.ts", "vite.config.ts"]
+}

@@ -1,0 +1,13 @@
+{
+  "startUrls": [
+    {
+      "url": "https://www.facebook.com/DKShivakumar.official/followers"
+    }
+  ],
+  "followType": "followers",
+  "resultsLimit": 1000,
+  "chunkSize": 500,
+  "scrollDelayMinMs": 1200,
+  "scrollDelayMaxMs": 2500,
+  "maxIdleScrolls": 4
+}

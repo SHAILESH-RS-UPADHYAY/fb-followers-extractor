@@ -1,5 +1,7 @@
 export type FollowType = "followers" | "following";
 
+export type FollowSelection = FollowType | "both";
+
 export type EntityType = "User" | "Page" | "Profile" | "Unknown";
 
 export type RunStatus =

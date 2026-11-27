@@ -1,0 +1,206 @@
+import fs from "node:fs";
+import http from "node:http";
+import path from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { chromium } from "playwright";
+
+const MIME_MAP: Record<string, string> = {
+  ".html": "text/html; charset=utf-8",
+  ".js": "application/javascript; charset=utf-8",
+  ".css": "text/css; charset=utf-8",
+  ".woff2": "font/woff2",
+  ".woff": "font/woff",
+  ".png": "image/png",
+  ".json": "application/json; charset=utf-8",
+};
+
+function startDistServer(rootDir: string): Promise<{ baseUrl: string; close: () => Promise<void> }> {
+  const server = http.createServer((req, res) => {
+    const reqPath = (req.url ?? "/").split("?")[0] ?? "/";
+    const safeRel = path.normalize(reqPath).replace(/^(\.\.(\/|\\|$))+/, "");
+    let filePath = path.join(rootDir, safeRel === "/" ? "src/sidepanel/index.html" : safeRel);
+    if (!fs.existsSync(filePath) || fs.statSync(filePath).isDirectory()) {
+      res.writeHead(404);
+      res.end("Not Found");
+      return;
+    }
+    const ext = path.extname(filePath).toLowerCase();
+    res.writeHead(200, { "Content-Type": MIME_MAP[ext] ?? "application/octet-stream" });
+    fs.createReadStream(filePath).pipe(res);
+  });
+
+  return new Promise((resolve) => {
+    server.listen(0, "127.0.0.1", () => {
+      const addr = server.address();
+      const port = typeof addr === "object" && addr ? addr.port : 0;
+      resolve({
+        baseUrl: `http://127.0.0.1:${port}`,
+        close: () => new Promise<void>((r) => server.close(() => r())),
+      });
+    });
+  });
+}
+
+describe("Extension Side Panel UI Verification", () => {
+  let server: { baseUrl: string; close: () => Promise<void> };
+
+  beforeAll(async () => {
+    const distDir = path.resolve(process.cwd(), "apps/extension/dist");
+    server = await startDistServer(distDir);
+  });
+
+  afterAll(async () => {
+    await server.close();
+  });
+
+  it("renders cleanly at 380px width, parses mixed inputs, streams chunks, and opens row preview", async () => {
+    const browser = await chromium.launch({ headless: true });
+    try {
+      const page = await browser.newPage({ viewport: { width: 380, height: 780 } });
+      const consoleErrors: string[] = [];
+      page.on("pageerror", (err) => consoleErrors.push(err.message));
+      page.on("console", (msg) => {
+        if (msg.type() === "error") consoleErrors.push(msg.text());
+      });
+
+      await page.addInitScript(() => {
+        const listeners: Array<(msg: unknown) => void> = [];
+        const store: Record<string, unknown> = {};
+        (window as unknown as Record<string, unknown>).__mockEmit = (msg: unknown) => {
+          for (const fn of listeners) fn(msg);
+        };
+        (window as unknown as Record<string, unknown>).chrome = {
+          storage: {
+            local: {
+              get: async (k: string) => ({ [k]: store[k] }),
+              set: async (obj: Record<string, unknown>) => Object.assign(store, obj),
+              remove: async (k: string) => {
+                delete store[k];
+              },
+            },
+          },
+          tabs: {
+            query: async () => [{ id: 1, url: "https://www.facebook.com/DKShivakumar.official/followers" }],
+          },
+          runtime: {
+            onMessage: {
+              addListener: (fn: (msg: unknown) => void) => listeners.push(fn),
+              removeListener: (fn: (msg: unknown) => void) => {
+                const idx = listeners.indexOf(fn);
+                if (idx >= 0) listeners.splice(idx, 1);
+              },
+            },
+            sendMessage: async (msg: { type: string; payload?: Record<string, unknown> }) => {
+              if (msg.type === "GET_RUN_STATE") return { ok: true, state: null };
+              if (msg.type === "START_RUN") {
+                (window as unknown as Record<string, string>).__activeRunId = String(
+                  msg.payload?.runId ?? ""
+                );
+                return { ok: true };
+              }
+              return { ok: true };
+            },
+          },
+        };
+      });
+
+      await page.goto(`${server.baseUrl}/src/sidepanel/index.html`, { waitUntil: "networkidle" });
+
+      await page.getByLabel("Profile Links, Usernames, or IDs").fill(
+        "https://www.facebook.com/DKShivakumar.official/followers\n@cristiano\n10000123456"
+      );
+
+      await page.getByText("DKShivakumar.official", { exact: true }).waitFor({ state: "visible" });
+      await page.getByText("cristiano", { exact: true }).waitFor({ state: "visible" });
+      await page.getByText("10000123456", { exact: true }).waitFor({ state: "visible" });
+
+      const hasOverflow = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(hasOverflow).toBe(false);
+
+      await page.getByRole("button", { name: /Start Zero-Token Extraction/i }).click();
+      await page.waitForFunction(
+        () => Boolean((window as unknown as Record<string, string>).__activeRunId),
+        undefined,
+        { timeout: 5000 }
+      );
+
+      // Simulate extracted follower batch arriving from content script & flushing
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __activeRunId: string;
+          __mockEmit: (msg: unknown) => void;
+        };
+        w.__mockEmit({
+          type: "EXTRACTED_BATCH",
+          payload: {
+            runId: w.__activeRunId,
+            targetUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+            sourceInput: "DKShivakumar.official",
+            followType: "followers",
+            records: [
+              {
+                followType: "followers",
+                profileId: "1001",
+                username: "ananya.rao",
+                title: "Ananya Rao",
+                url: "https://www.facebook.com/ananya.rao",
+                image: null,
+                subtitle: "12 mutual friends · Lives in Bengaluru · Works at Civic Tech",
+                bio: "Urban planner",
+                category: null,
+                location: "Bengaluru",
+                workOrEducation: "Works at Civic Tech",
+                mutualFriendsCount: 12,
+                isVerified: true,
+                entityType: "User",
+                friendshipStatus: "CAN_REQUEST",
+                sourceInput: "DKShivakumar.official",
+                sourceUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+                extractedAt: new Date().toISOString(),
+              },
+            ],
+          },
+        });
+      });
+
+      await page.getByText("1", { exact: true }).first().waitFor({ state: "visible", timeout: 5000 }).catch(() => {});
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __activeRunId: string;
+          __mockEmit: (msg: unknown) => void;
+        };
+        w.__mockEmit({
+          type: "RUN_STATE_UPDATED",
+          payload: {
+            runId: w.__activeRunId,
+            status: "completed",
+            blockReason: null,
+            blockDetail: null,
+            activeTabId: 1,
+            targets: [],
+            targetIndex: 0,
+            chunkSize: 500,
+            resultsLimit: 0,
+            scrollDelayMinMs: 1200,
+            scrollDelayMaxMs: 2500,
+            maxIdleScrolls: 4,
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            lastError: null,
+          },
+        });
+      });
+
+      await page.getByRole("button", { name: /Chunks \(1\)/i }).click();
+      await page.getByText("#001").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Preview/i }).click();
+      await page.getByText("Ananya Rao").waitFor({ state: "visible" });
+      await page.getByText("Bengaluru").waitFor({ state: "visible" });
+      expect(consoleErrors).toEqual([]);
+    } finally {
+      await browser.close();
+    }
+  });
+});
