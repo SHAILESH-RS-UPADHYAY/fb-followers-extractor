@@ -119,7 +119,7 @@ describe("Extension Side Panel UI Verification", () => {
       );
       expect(hasOverflow).toBe(false);
 
-      await page.getByRole("button", { name: /Start Zero-Token Extraction/i }).click();
+      await page.getByRole("button", { name: /Extract Followers/i }).click();
       await page.waitForFunction(
         () => Boolean((window as unknown as Record<string, string>).__activeRunId),
         undefined,

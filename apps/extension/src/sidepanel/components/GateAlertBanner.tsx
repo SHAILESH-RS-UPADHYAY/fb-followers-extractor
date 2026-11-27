@@ -1,5 +1,5 @@
 import type { BlockReason } from "@fb-extractor/core";
-import { AlertTriangle, RefreshCw } from "lucide-react";
+import { ArrowsClockwise, Warning } from "@phosphor-icons/react";
 
 interface GateAlertBannerProps {
   reason: BlockReason;
@@ -16,17 +16,17 @@ const GATE_COPY: Record<BlockReason, { title: string; guidance: string }> = {
   checkpoint: {
     title: "Security Check Detected",
     guidance:
-      "Facebook requested an identity or security verification. Complete it manually in the tab, then click Resume.",
+      "Facebook requested an identity or security check. Complete it manually in the tab, then click Resume.",
   },
   privacy_restricted: {
     title: "List Hidden or Unavailable",
     guidance:
-      "This profile's followers/following list is private, empty, or restricted for your account.",
+      "This profile's followers or following list is private, empty, or restricted for your account.",
   },
   rate_limited: {
     title: "Temporary Rate Limit",
     guidance:
-      "Facebook slowed down requests. Wait a few minutes before resuming, and keep buffered chunks downloaded.",
+      "Facebook slowed down requests. Wait a few minutes before resuming, and download buffered chunks safely.",
   },
   tab_closed: {
     title: "Target Tab Closed",
@@ -41,15 +41,15 @@ export function GateAlertBanner({ reason, detail, onResume }: GateAlertBannerPro
   return (
     <div
       role="alert"
-      className="flex flex-col gap-3 rounded-xl border border-amber-300 bg-amber-50 p-3.5 text-amber-950"
+      className="flex flex-col gap-3 rounded-md border border-[#F0DFB0] bg-[#FBF3DB] p-3.5 text-[#543800]"
     >
       <div className="flex items-start gap-2.5">
-        <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700" />
+        <Warning weight="bold" className="mt-0.5 size-4 shrink-0 text-[#956400]" />
         <div className="flex flex-col gap-1">
-          <h3 className="text-xs font-bold tracking-tight">{copy.title}</h3>
-          <p className="text-xs leading-relaxed text-amber-900">{copy.guidance}</p>
+          <h3 className="text-xs font-bold tracking-tight text-[#3E2A00]">{copy.title}</h3>
+          <p className="text-xs leading-relaxed text-[#543800]">{copy.guidance}</p>
           {detail && (
-            <p className="truncate font-mono text-[11px] text-amber-800/80" title={detail}>
+            <p className="truncate font-mono text-[11px] text-[#7A5400]" title={detail}>
               {detail}
             </p>
           )}
@@ -59,9 +59,9 @@ export function GateAlertBanner({ reason, detail, onResume }: GateAlertBannerPro
       <button
         type="button"
         onClick={onResume}
-        className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-lg border border-amber-400 bg-white px-3 text-xs font-semibold text-amber-950 transition-colors hover:bg-amber-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-amber-700"
+        className="inline-flex min-h-[38px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D8BE78] bg-white px-3 text-xs font-semibold text-[#161614] transition-colors hover:bg-[#F7F6F3]"
       >
-        <RefreshCw className="size-3.5" />
+        <ArrowsClockwise weight="bold" className="size-3.5" />
         Resume Extraction
       </button>
     </div>

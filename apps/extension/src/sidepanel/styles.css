@@ -1,24 +1,23 @@
-@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource-variable/geist";
 @import "@fontsource-variable/jetbrains-mono";
 @import "tailwindcss";
 
 @theme {
-  --font-sans: "Plus Jakarta Sans Variable", "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-sans: "Geist Variable", "Geist", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   --font-mono: "JetBrains Mono Variable", "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
 }
 
 :root {
-  --bg-canvas: #f8fafc;
+  --bg-canvas: #f7f6f3;
   --bg-surface: #ffffff;
-  --bg-muted: #f1f5f9;
-  --border-hairline: #e2e8f0;
-  --border-strong: #cbd5e1;
-  --ink-primary: #0f172a;
-  --ink-secondary: #475569;
-  --ink-muted: #64748b;
-  --accent-primary: #2563eb;
-  --accent-hover: #1d4ed8;
-  --accent-soft: #eff6ff;
+  --bg-subtle: #f1f0ea;
+  --border-hairline: #e5e4de;
+  --border-strong: #d0cec5;
+  --ink-primary: #161614;
+  --ink-secondary: #575650;
+  --ink-muted: #787770;
+  --accent-ink: #18181b;
+  --accent-terra: #c2410c;
 }
 
 * {

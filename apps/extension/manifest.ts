@@ -5,8 +5,8 @@ export default defineManifest((config) => ({
   manifest_version: 3,
   name:
     config.command === "serve"
-      ? "[DEV] FB Followers & Following Extractor"
-      : "FB Followers & Following Extractor",
+      ? "[DEV] Audience Ledger — FB Followers Extractor"
+      : "Audience Ledger — FB Followers Extractor",
   version: pkg.version,
   description:
     "Zero-token local extractor for Facebook followers and following lists with chunked JSON and CSV exports.",

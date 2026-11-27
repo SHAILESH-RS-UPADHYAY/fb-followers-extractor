@@ -1,5 +1,5 @@
 import type { FollowSelection, NormalizedTarget } from "@fb-extractor/core";
-import { Compass, Link2, Play, Sparkles } from "lucide-react";
+import { Crosshair, LinkSimple, Play } from "@phosphor-icons/react";
 
 interface UrlInputPanelProps {
   rawInput: string;
@@ -19,11 +19,19 @@ interface UrlInputPanelProps {
   onStartRun: () => void;
 }
 
-const CHUNK_PRESETS = [100, 250, 500, 1000];
+const CHUNK_PRESETS = [100, 250, 500, 1000, 2000];
 const RELATIONSHIP_OPTIONS: Array<{ value: FollowSelection; label: string }> = [
   { value: "followers", label: "Followers" },
   { value: "following", label: "Following" },
   { value: "both", label: "Both" },
+];
+const LIMIT_PRESETS = [
+  { label: "All", value: 0 },
+  { label: "500", value: 500 },
+  { label: "1K", value: 1000 },
+  { label: "2.5K", value: 2500 },
+  { label: "5K", value: 5000 },
+  { label: "10K", value: 10000 },
 ];
 
 export function UrlInputPanel({
@@ -46,57 +54,62 @@ export function UrlInputPanel({
   return (
     <section
       aria-label="Extraction configuration"
-      className="flex flex-col gap-4 rounded-xl border border-slate-200 bg-white p-4 shadow-xs"
+      className="flex flex-col divide-y divide-[#E5E4DE] rounded-md border border-[#E5E4DE] bg-white"
     >
-      <div className="flex flex-col gap-2">
+      {/* Section 1: Target input */}
+      <div className="flex flex-col gap-2.5 p-4">
         <div className="flex items-center justify-between gap-2">
           <label
             htmlFor="fb-target-input"
-            className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+            className="text-xs font-semibold tracking-tight text-[#161614]"
           >
-            Profile Links, Usernames, or IDs
+            Target Profiles
           </label>
           <button
             type="button"
             onClick={onUseCurrentTab}
-            className="inline-flex cursor-pointer items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-2.5 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+            className="inline-flex shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2.5 py-1 text-[11px] font-medium text-[#161614] transition-colors hover:bg-[#EFECE6] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18181B]"
           >
-            <Compass className="size-3.5 text-blue-600" />
+            <Crosshair weight="bold" className="size-3.5 text-[#C2410C]" />
             Use Active Tab
           </button>
         </div>
 
         <textarea
           id="fb-target-input"
+          aria-label="Profile Links, Usernames, or IDs"
           rows={4}
           value={rawInput}
           onChange={(e) => onRawInputChange(e.target.value)}
-          placeholder={
-            "Paste one per line or comma-separated:\nhttps://www.facebook.com/DKShivakumar.official/followers\n@cristiano\n100001234567890"
-          }
-          className="w-full resize-y rounded-lg border border-slate-300 bg-slate-50/70 px-3 py-2.5 font-mono text-xs leading-relaxed text-slate-900 placeholder:text-slate-400 focus:border-blue-600 focus:bg-white focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20"
+          placeholder={"facebook.com/DKShivakumar.official\n@cristiano\n100001234567890"}
+          className="w-full resize-y rounded-md border border-[#D0CEC5] bg-[#FBFBFA] px-3 py-2 font-mono text-xs leading-5 text-[#161614] placeholder:text-[#8E8C84] focus:border-[#18181B] focus:bg-white focus:outline-none"
         />
 
+        <p className="text-[11px] leading-relaxed text-[#575650]">
+          Paste one or multiple Facebook links, <span className="font-mono">@handles</span>,
+          usernames, or numeric IDs.
+        </p>
+
         {parsedValid.length > 0 && (
-          <div className="flex flex-wrap gap-1.5 pt-0.5">
+          <div className="flex flex-wrap gap-1.5">
             {parsedValid.slice(0, 6).map((target) => (
               <span
                 key={target.targetUrl}
                 title={target.targetUrl}
-                className="inline-flex max-w-full items-center gap-1 rounded-md border border-blue-200 bg-blue-50 px-2 py-0.5 text-[11px] font-medium text-blue-800"
+                className="inline-flex max-w-full items-center gap-1 rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2 py-0.5 text-[11px] font-medium text-[#161614]"
               >
-                <Link2 className="size-3 shrink-0" />
+                <LinkSimple weight="bold" className="size-3 shrink-0 text-[#575650]" />
                 <span className="truncate font-mono">{target.slugOrId}</span>
-                <span className="text-blue-600">/{target.followType}</span>
+                <span className="text-[#787770]">/{target.followType}</span>
                 {target.kind === "search" && (
-                  <span className="rounded bg-amber-100 px-1 text-[10px] text-amber-800">
+                  <span className="rounded bg-[#FBF3DB] px-1 text-[10px] font-semibold text-[#956400]">
                     search
                   </span>
                 )}
               </span>
             ))}
             {parsedValid.length > 6 && (
-              <span className="inline-flex items-center rounded-md bg-slate-100 px-2 py-0.5 font-mono text-[11px] text-slate-600">
+              <span className="inline-flex items-center rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2 py-0.5 font-mono text-[11px] text-[#575650]">
                 +{parsedValid.length - 6} more
               </span>
             )}
@@ -106,134 +119,138 @@ export function UrlInputPanel({
         {parsedInvalid.length > 0 && (
           <div
             role="alert"
-            className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-xs text-rose-800"
+            className="rounded-md border border-[#F5C6C7] bg-[#FDEBEC] px-3 py-2 text-xs text-[#992B29]"
           >
             {parsedInvalid[0]?.input}: {parsedInvalid[0]?.reason}
           </div>
         )}
       </div>
 
-      <div className="flex flex-col gap-2">
-        <span className="text-xs font-semibold tracking-wide text-slate-700 uppercase">
-          List Type
-        </span>
-        <div
-          role="group"
-          aria-label="Follow list type"
-          className="grid grid-cols-3 gap-1.5 rounded-lg border border-slate-200 bg-slate-100 p-1"
-        >
-          {RELATIONSHIP_OPTIONS.map((opt) => {
-            const active = followSelection === opt.value;
-            return (
-              <button
-                key={opt.value}
-                type="button"
-                aria-pressed={active}
-                onClick={() => onFollowSelectionChange(opt.value)}
-                className={`min-h-[36px] cursor-pointer rounded-md text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                  active
-                    ? "bg-white text-slate-900 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                {opt.label}
-              </button>
-            );
-          })}
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3">
+      {/* Section 2: Relationship & Batching */}
+      <div className="flex flex-col gap-3.5 p-4">
         <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="chunk-size-select"
-            className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
+          <span className="text-xs font-semibold tracking-tight text-[#161614]">
+            Relationship Scope
+          </span>
+          <div
+            role="group"
+            aria-label="Follow list type"
+            className="grid grid-cols-3 gap-1 rounded-md border border-[#E5E4DE] bg-[#F7F6F3] p-1"
           >
-            Chunk Size
-          </label>
-          <select
-            id="chunk-size-select"
-            value={chunkSize}
-            onChange={(e) => onChunkSizeChange(Number(e.target.value))}
-            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-medium text-slate-900 focus:border-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20"
-          >
-            {CHUNK_PRESETS.map((size) => (
-              <option key={size} value={size}>
-                {size} rows / chunk
-              </option>
-            ))}
-          </select>
+            {RELATIONSHIP_OPTIONS.map((opt) => {
+              const active = followSelection === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onFollowSelectionChange(opt.value)}
+                  className={`min-h-[32px] cursor-pointer rounded-[4px] text-xs font-semibold transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#18181B] ${
+                    active
+                      ? "border border-[#E5E4DE] bg-white text-[#161614]"
+                      : "text-[#575650] hover:text-[#161614]"
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
         </div>
 
-        <div className="flex flex-col gap-1.5">
-          <label
-            htmlFor="results-limit-input"
-            className="text-xs font-semibold tracking-wide text-slate-700 uppercase"
-          >
-            Followers Limit (0 = All)
-          </label>
-          <input
-            id="results-limit-input"
-            type="number"
-            min={0}
-            step={100}
-            value={resultsLimit}
-            onChange={(e) => onResultsLimitChange(Math.max(0, Number(e.target.value) || 0))}
-            className="min-h-[40px] rounded-lg border border-slate-300 bg-white px-2.5 font-mono text-xs font-medium text-slate-900 tabular-nums focus:border-blue-600 focus:outline-none focus-visible:ring-2 focus-visible:ring-blue-600/20"
-          />
-        </div>
-      </div>
-
-      <div className="flex flex-wrap items-center gap-1.5" aria-label="Quick follower limit presets">
-        <span className="mr-1 text-[11px] font-medium text-slate-500">Quick limit:</span>
-        {[
-          { label: "All", value: 0 },
-          { label: "500", value: 500 },
-          { label: "1K", value: 1000 },
-          { label: "2.5K", value: 2500 },
-          { label: "5K", value: 5000 },
-          { label: "10K", value: 10000 },
-        ].map((preset) => {
-          const active = resultsLimit === preset.value;
-          return (
-            <button
-              key={preset.label}
-              type="button"
-              onClick={() => onResultsLimitChange(preset.value)}
-              className={`cursor-pointer rounded-md border px-2 py-1 font-mono text-[11px] font-semibold transition-colors ${
-                active
-                  ? "border-blue-600 bg-blue-600 text-white"
-                  : "border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100"
-              }`}
+        <div className="grid grid-cols-2 items-end gap-3">
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="chunk-size-select"
+              className="text-xs font-semibold tracking-tight text-[#161614]"
             >
-              {preset.label}
-            </button>
-          );
-        })}
+              Chunk Size
+            </label>
+            <select
+              id="chunk-size-select"
+              value={chunkSize}
+              onChange={(e) => onChunkSizeChange(Number(e.target.value))}
+              className="min-h-[38px] rounded-md border border-[#D0CEC5] bg-white px-2.5 font-mono text-xs font-medium text-[#161614] focus:border-[#18181B] focus:outline-none"
+            >
+              {CHUNK_PRESETS.map((size) => (
+                <option key={size} value={size}>
+                  {size} rows / file
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-col gap-1.5">
+            <label
+              htmlFor="results-limit-input"
+              className="text-xs font-semibold tracking-tight text-[#161614]"
+            >
+              Followers Limit
+            </label>
+            <input
+              id="results-limit-input"
+              aria-label="Followers Limit (0 = All)"
+              type="number"
+              min={0}
+              step={100}
+              value={resultsLimit}
+              onChange={(e) => onResultsLimitChange(Math.max(0, Number(e.target.value) || 0))}
+              className="min-h-[38px] rounded-md border border-[#D0CEC5] bg-white px-2.5 font-mono text-xs font-medium text-[#161614] tabular-nums focus:border-[#18181B] focus:outline-none"
+            />
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <div className="flex items-center justify-between text-[11px] text-[#575650]">
+            <span>Max rows preset</span>
+            <span className="font-mono text-[#787770]">
+              {resultsLimit === 0 ? "All visible" : `${resultsLimit.toLocaleString()} max`}
+            </span>
+          </div>
+          <div className="grid grid-cols-6 gap-1" aria-label="Quick follower limit presets">
+            {LIMIT_PRESETS.map((preset) => {
+              const active = resultsLimit === preset.value;
+              return (
+                <button
+                  key={preset.label}
+                  type="button"
+                  onClick={() => onResultsLimitChange(preset.value)}
+                  className={`min-h-[30px] cursor-pointer rounded-md border font-mono text-[11px] font-semibold transition-colors ${
+                    active
+                      ? "border-[#18181B] bg-[#18181B] text-white"
+                      : "border-[#E5E4DE] bg-[#F7F6F3] text-[#161614] hover:bg-[#EFECE6]"
+                  }`}
+                >
+                  {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
       </div>
 
-      <label className="flex cursor-pointer items-center justify-between gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 py-2 text-xs">
-        <span className="flex items-center gap-2 font-medium text-slate-700">
-          <Sparkles className="size-3.5 text-slate-500" />
-          Flat Apify JSON array (omit envelope)
-        </span>
-        <input
-          type="checkbox"
-          checked={flatJson}
-          onChange={(e) => onFlatJsonChange(e.target.checked)}
-          className="size-4 accent-blue-600"
-        />
-      </label>
+      {/* Section 3: Output mode + Primary CTA */}
+      <div className="flex flex-col gap-3 bg-[#FBFBFA] p-4">
+        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#575650]">
+          <span className="font-medium">Flat JSON array (Apify item format)</span>
+          <input
+            type="checkbox"
+            checked={flatJson}
+            onChange={(e) => onFlatJsonChange(e.target.checked)}
+            className="size-4 accent-[#18181B]"
+          />
+        </label>
 
-      <button
-        type="button"
-        disabled={isBusy || parsedValid.length === 0}
-        onClick={onStartRun}
-        className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 text-sm font-semibold text-white shadow-xs transition-transform hover:bg-blue-700 active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-slate-300 disabled:text-slate-500 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
-      >
-        <Play className="size-4 fill-current" />
-        Start Zero-Token Extraction
-      </button>
+        <button
+          type="button"
+          disabled={isBusy || parsedValid.length === 0}
+          onClick={onStartRun}
+          className="inline-flex min-h-[44px] w-full cursor-pointer items-center justify-center gap-2 rounded-md bg-[#18181B] px-4 text-sm font-semibold text-white transition-all hover:bg-[#27272A] active:scale-[0.99] disabled:cursor-not-allowed disabled:bg-[#E5E4DE] disabled:text-[#787770] focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#18181B]"
+        >
+          <Play weight="fill" className="size-3.5" />
+          Extract Followers
+        </button>
+      </div>
     </section>
   );
 }

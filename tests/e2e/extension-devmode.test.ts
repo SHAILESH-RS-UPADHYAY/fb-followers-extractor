@@ -141,7 +141,7 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
       const limitVal = await sidePanelPage.getByLabel(/Followers Limit/i).inputValue();
       expect(limitVal).toBe("1000");
 
-      await sidePanelPage.getByRole("button", { name: /Start Zero-Token Extraction/i }).click();
+      await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
 
       // Wait until Chunks (2) appears (1,000 followers / 500 chunk size = 2 chunks)
       try {

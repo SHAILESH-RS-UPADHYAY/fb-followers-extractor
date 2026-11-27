@@ -33,8 +33,8 @@ function encodePng(width, height, rgba) {
   const ihdr = Buffer.alloc(13);
   ihdr.writeUInt32BE(width, 0);
   ihdr.writeUInt32BE(height, 4);
-  ihdr[8] = 8; // bit depth
-  ihdr[9] = 6; // RGBA
+  ihdr[8] = 8;
+  ihdr[9] = 6;
   ihdr[10] = 0;
   ihdr[11] = 0;
   ihdr[12] = 0;
@@ -54,18 +54,15 @@ function encodePng(width, height, rgba) {
   ]);
 }
 
-function distToSegment(px, py, x1, y1, x2, y2) {
-  const dx = x2 - x1;
-  const dy = y2 - y1;
-  const lenSq = dx * dx + dy * dy;
-  if (lenSq === 0) return Math.hypot(px - x1, py - y1);
-  const t = Math.max(0, Math.min(1, ((px - x1) * dx + (py - y1) * dy) / lenSq));
-  return Math.hypot(px - (x1 + t * dx), py - (y1 + t * dy));
+function inRoundedRect(nx, ny, x1, y1, x2, y2, r) {
+  const cx = Math.max(x1 + r, Math.min(x2 - r, nx));
+  const cy = Math.max(y1 + r, Math.min(y2 - r, ny));
+  return Math.hypot(nx - cx, ny - cy) <= r;
 }
 
 function renderIcon(size) {
   const rgba = Buffer.alloc(size * size * 4);
-  const radius = size * 0.24;
+  const radius = size * 0.22;
   const pad = Math.max(1, size * 0.04);
 
   for (let y = 0; y < size; y++) {
@@ -74,7 +71,6 @@ function renderIcon(size) {
       const cx = x + 0.5;
       const cy = y + 0.5;
 
-      // Signed distance to rounded rect
       const rx = Math.max(pad + radius - cx, 0, cx - (size - pad - radius));
       const ry = Math.max(pad + radius - cy, 0, cy - (size - pad - radius));
       const d = Math.hypot(rx, ry) - radius;
@@ -86,27 +82,29 @@ function renderIcon(size) {
 
       const edgeAlpha = d > -0.75 ? Math.max(0, Math.min(1, 0.75 - d)) : 1;
 
-      // Cobalt background gradient (#1D4ED8 -> #2563EB)
-      const grad = (cx + cy) / (size * 2);
-      let r = Math.round(29 + grad * 8);
-      let g = Math.round(78 + grad * 21);
-      let b = Math.round(216 + grad * 19);
+      // Warm charcoal obsidian tile (#18181B) with crisp inner hairline
+      const isBorder = d > -Math.max(1.2, size * 0.03);
+      let r = isBorder ? 48 : 24;
+      let g = isBorder ? 47 : 24;
+      let b = isBorder ? 44 : 27;
 
-      // Three-node follower graph glyph in crisp white
+      // Editorial ledger stack glyph: 3 staggered bone (#F7F6F3) rows + warm terracotta (#C2410C) index marker
       const nx = cx / size;
       const ny = cy / size;
-      const stroke = 0.068;
 
-      const onLine1 = distToSegment(nx, ny, 0.34, 0.36, 0.68, 0.31) < stroke * 0.55;
-      const onLine2 = distToSegment(nx, ny, 0.34, 0.36, 0.64, 0.68) < stroke * 0.55;
-      const onMainNode = Math.hypot(nx - 0.34, ny - 0.36) < 0.135;
-      const onTopNode = Math.hypot(nx - 0.68, ny - 0.31) < 0.105;
-      const onBottomNode = Math.hypot(nx - 0.64, ny - 0.68) < 0.115;
+      const row1 = inRoundedRect(nx, ny, 0.23, 0.27, 0.77, 0.37, 0.045);
+      const row2 = inRoundedRect(nx, ny, 0.23, 0.45, 0.67, 0.55, 0.045);
+      const row3 = inRoundedRect(nx, ny, 0.23, 0.63, 0.55, 0.73, 0.045);
+      const dot = Math.hypot(nx - 0.71, ny - 0.68) <= 0.068;
 
-      if (onLine1 || onLine2 || onMainNode || onTopNode || onBottomNode) {
-        r = 255;
-        g = 255;
-        b = 255;
+      if (row1 || row2 || row3) {
+        r = 247;
+        g = 246;
+        b = 243;
+      } else if (dot) {
+        r = 194;
+        g = 65;
+        b = 12;
       }
 
       rgba[idx] = r;
@@ -123,4 +121,4 @@ for (const size of [16, 48, 128]) {
   const target = path.join(outDir, `icon-${size}.png`);
   fs.writeFileSync(target, renderIcon(size));
 }
-console.log("Generated PNG icons in", outDir);
+console.log("Generated editorial PNG icons in", outDir);

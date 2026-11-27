@@ -1,4 +1,4 @@
-import { Download, Eye, FileJson, FileSpreadsheet, Layers } from "lucide-react";
+import { DownloadSimple, Eye, FileCsv, FileJs, Rows } from "@phosphor-icons/react";
 import type { StoredChunkRecord } from "../db/chunk-store";
 
 interface ChunkStreamPanelProps {
@@ -32,11 +32,11 @@ export function ChunkStreamPanel({
 
   if (chunks.length === 0 && bufferedCount === 0) {
     return (
-      <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-slate-300 bg-white px-6 py-12 text-center">
-        <Layers className="size-7 text-slate-400" />
-        <h3 className="text-sm font-semibold text-slate-800">No chunks extracted yet</h3>
-        <p className="max-w-[260px] text-xs leading-relaxed text-slate-500">
-          Paste a Facebook profile link, @handle, or ID in the Extract tab to stream followers into
+      <div className="flex flex-col items-center justify-center gap-2 rounded-md border border-dashed border-[#D0CEC5] bg-white px-6 py-12 text-center">
+        <Rows weight="regular" className="size-7 text-[#787770]" />
+        <h3 className="text-sm font-semibold text-[#161614]">No chunks extracted yet</h3>
+        <p className="max-w-[260px] text-xs leading-relaxed text-[#575650]">
+          Paste a Facebook link, @handle, or ID in the Extract tab to stream followers into
           downloadable JSON and CSV chunks.
         </p>
       </div>
@@ -46,69 +46,70 @@ export function ChunkStreamPanel({
   return (
     <div className="flex flex-col gap-3">
       {chunks.length > 0 && (
-        <div className="flex flex-col gap-2 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs">
+        <div className="flex flex-col gap-2.5 rounded-md border border-[#E5E4DE] bg-white p-3.5">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold text-slate-700">Merged Export</span>
-            <span className="font-mono text-xs text-slate-500 tabular-nums">
-              {totalRows.toLocaleString()} rows · {chunks.length} chunks
+            <span className="text-xs font-semibold text-[#161614]">Merged Dataset Export</span>
+            <span className="font-mono text-xs text-[#575650] tabular-nums">
+              {totalRows.toLocaleString()} {totalRows === 1 ? "row" : "rows"} · {chunks.length}{" "}
+              {chunks.length === 1 ? "chunk" : "chunks"}
             </span>
           </div>
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
-              onClick={onDownloadMergedJson}
-              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-slate-900 px-3 text-xs font-semibold text-white hover:bg-slate-800 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-slate-900"
+              onClick={onDownloadMergedCsv}
+              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#18181B] px-3 text-xs font-semibold text-white hover:bg-[#27272A]"
             >
-              <FileJson className="size-3.5" />
-              All JSON
+              <FileCsv weight="bold" className="size-4" />
+              All CSV
             </button>
             <button
               type="button"
-              onClick={onDownloadMergedCsv}
-              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-lg bg-blue-600 px-3 text-xs font-semibold text-white hover:bg-blue-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+              onClick={onDownloadMergedJson}
+              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-white px-3 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3]"
             >
-              <FileSpreadsheet className="size-3.5" />
-              All CSV
+              <FileJs weight="bold" className="size-4" />
+              All JSON
             </button>
           </div>
         </div>
       )}
 
       {bufferedCount > 0 && (
-        <div className="flex items-center justify-between gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3.5 py-2.5">
+        <div className="flex items-center justify-between gap-2 rounded-md border border-[#E5E4DE] bg-[#F1F0EA] px-3.5 py-2.5">
           <div className="flex flex-col">
-            <span className="text-xs font-semibold text-blue-950">Active Buffer</span>
-            <span className="font-mono text-[11px] text-blue-700 tabular-nums">
-              {bufferedCount} rows waiting for chunk boundary
+            <span className="text-xs font-semibold text-[#161614]">Active Buffer</span>
+            <span className="font-mono text-[11px] text-[#575650] tabular-nums">
+              {bufferedCount} rows pending chunk flush
             </span>
           </div>
           <button
             type="button"
             onClick={onFlushBuffer}
-            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-lg border border-blue-300 bg-white px-2.5 text-xs font-semibold text-blue-800 hover:bg-blue-100"
+            className="inline-flex min-h-[32px] cursor-pointer items-center gap-1 rounded-md border border-[#D0CEC5] bg-white px-2.5 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3]"
           >
-            <Download className="size-3.5" />
-            Flush Now
+            <DownloadSimple weight="bold" className="size-3.5" />
+            Flush
           </button>
         </div>
       )}
 
-      <ul className="flex flex-col gap-2" aria-label="Finalized chunks">
+      <ul
+        className="divide-y divide-[#E5E4DE] rounded-md border border-[#E5E4DE] bg-white"
+        aria-label="Finalized chunks"
+      >
         {chunks.map((chunk) => (
-          <li
-            key={chunk.id}
-            className="flex flex-col gap-2.5 rounded-xl border border-slate-200 bg-white p-3.5 shadow-xs"
-          >
+          <li key={chunk.id} className="flex flex-col gap-2.5 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
-                <span className="rounded-md bg-slate-100 px-2 py-0.5 font-mono text-xs font-bold text-slate-800 tabular-nums">
+                <span className="rounded bg-[#F1F0EA] px-2 py-0.5 font-mono text-xs font-bold text-[#161614] tabular-nums">
                   #{String(chunk.chunkIndex).padStart(3, "0")}
                 </span>
-                <span className="font-mono text-xs font-semibold text-slate-900 tabular-nums">
+                <span className="font-mono text-xs font-semibold text-[#161614] tabular-nums">
                   {chunk.records.length.toLocaleString()} rows
                 </span>
               </div>
-              <span className="font-mono text-[11px] text-slate-500 tabular-nums">
+              <span className="font-mono text-[11px] text-[#575650] tabular-nums">
                 {formatBytes(chunk.byteEstimate)}
               </span>
             </div>
@@ -117,26 +118,26 @@ export function ChunkStreamPanel({
               <button
                 type="button"
                 onClick={() => onPreviewChunk(chunk)}
-                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-slate-50 px-2 text-xs font-semibold text-slate-700 hover:bg-slate-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2 text-xs font-semibold text-[#161614] hover:bg-[#EFECE6]"
               >
-                <Eye className="size-3.5" />
+                <Eye weight="bold" className="size-3.5 text-[#575650]" />
                 Preview
               </button>
               <button
                 type="button"
-                onClick={() => onDownloadChunkJson(chunk)}
-                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-slate-200 bg-white px-2 text-xs font-semibold text-slate-800 hover:bg-slate-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                onClick={() => onDownloadChunkCsv(chunk)}
+                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[#D0CEC5] bg-white px-2 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3]"
               >
-                <FileJson className="size-3.5 text-slate-600" />
-                JSON
+                <FileCsv weight="bold" className="size-3.5 text-[#2E5E33]" />
+                CSV
               </button>
               <button
                 type="button"
-                onClick={() => onDownloadChunkCsv(chunk)}
-                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-2 text-xs font-semibold text-blue-800 hover:bg-blue-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600"
+                onClick={() => onDownloadChunkJson(chunk)}
+                className="inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1 rounded-md border border-[#D0CEC5] bg-white px-2 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3]"
               >
-                <FileSpreadsheet className="size-3.5 text-blue-700" />
-                CSV
+                <FileJs weight="bold" className="size-3.5 text-[#575650]" />
+                JSON
               </button>
             </div>
           </li>

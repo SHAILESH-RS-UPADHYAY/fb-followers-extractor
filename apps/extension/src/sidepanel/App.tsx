@@ -8,7 +8,7 @@ import {
   type FollowSelection,
 } from "@fb-extractor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { Database, Layers, PlayCircle } from "lucide-react";
+import { ClockCounterClockwise, Play, Rows } from "@phosphor-icons/react";
 import type { ExtensionMessage, PersistedRunState } from "../shared/messages";
 import { createInitialRunState } from "../shared/run-state";
 import {
@@ -30,6 +30,25 @@ import { UrlInputPanel } from "./components/UrlInputPanel";
 type ActiveTab = "extract" | "chunks" | "runs";
 
 const PENDING_BATCHES_KEY = "fb_ext_pending_batches";
+
+function BrandLedgerMark() {
+  return (
+    <svg
+      width="24"
+      height="24"
+      viewBox="0 0 24 24"
+      fill="none"
+      aria-hidden="true"
+      className="shrink-0"
+    >
+      <rect width="24" height="24" rx="5" fill="#18181B" />
+      <rect x="5" y="6.5" width="14" height="2.4" rx="1.2" fill="#F7F6F3" />
+      <rect x="5" y="10.8" width="11" height="2.4" rx="1.2" fill="#F7F6F3" />
+      <rect x="5" y="15.1" width="8" height="2.4" rx="1.2" fill="#F7F6F3" />
+      <circle cx="17.2" cy="16.3" r="1.8" fill="#C2410C" />
+    </svg>
+  );
+}
 
 function triggerBrowserDownload(filename: string, content: string, mimeType: string): void {
   const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
@@ -96,23 +115,26 @@ export function App() {
     }
   }, []);
 
-  const syncRunSummaryCounts = useCallback(async (extra?: Partial<StoredRunSummary>) => {
-    const base = runMetaRef.current;
-    const manager = chunkManagerRef.current;
-    if (!base || !manager) return;
+  const syncRunSummaryCounts = useCallback(
+    async (extra?: Partial<StoredRunSummary>) => {
+      const base = runMetaRef.current;
+      const manager = chunkManagerRef.current;
+      if (!base || !manager) return;
 
-    const stats = manager.getStats();
-    const updated: StoredRunSummary = {
-      ...base,
-      ...extra,
-      updatedAt: new Date().toISOString(),
-      totalRecords: stats.totalAccepted,
-      totalChunks: stats.chunksEmitted,
-    };
-    runMetaRef.current = updated;
-    await upsertRunSummary(updated);
-    await refreshHistory();
-  }, [refreshHistory]);
+      const stats = manager.getStats();
+      const updated: StoredRunSummary = {
+        ...base,
+        ...extra,
+        updatedAt: new Date().toISOString(),
+        totalRecords: stats.totalAccepted,
+        totalChunks: stats.chunksEmitted,
+      };
+      runMetaRef.current = updated;
+      await upsertRunSummary(updated);
+      await refreshHistory();
+    },
+    [refreshHistory]
+  );
 
   const attachChunkManager = useCallback(
     async (
@@ -235,7 +257,6 @@ export function App() {
         });
         setTotalExtracted(savedRun.totalRecords);
 
-        // Drain any batches collected while Side Panel was closed
         const pendingRes = await chrome.storage.local.get(PENDING_BATCHES_KEY);
         const pending = pendingRes[PENDING_BATCHES_KEY] as
           | Array<{ runId: string; records: FollowerRecord[] }>
@@ -425,36 +446,34 @@ export function App() {
   const isBusy = runState.status === "navigating" || runState.status === "running";
 
   return (
-    <div className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-slate-50 text-slate-900">
-      <header className="sticky top-0 z-20 border-b border-slate-200 bg-white/95 px-4 py-3 backdrop-blur-xs">
-        <div className="flex items-center justify-between gap-2">
+    <div className="mx-auto flex min-h-[100dvh] w-full max-w-[480px] flex-col bg-[#F7F6F3] text-[#161614]">
+      <header className="sticky top-0 z-20 border-b border-[#E5E4DE] bg-white px-4 pt-3">
+        <div className="flex items-center justify-between gap-2 pb-2.5">
           <div className="flex items-center gap-2.5">
-            <div className="flex size-8 items-center justify-center rounded-lg bg-blue-600 text-xs font-bold text-white shadow-xs">
-              FE
-            </div>
+            <BrandLedgerMark />
             <div className="flex flex-col">
-              <h1 className="text-sm font-bold tracking-tight text-slate-900">
-                Followers Extractor
+              <h1 className="text-sm font-bold tracking-tight text-[#161614]">
+                Audience Ledger
               </h1>
-              <span className="font-mono text-[10px] font-medium text-slate-500">
-                0 LLM TOKENS · LOCAL CHUNKS
+              <span className="font-mono text-[10px] font-medium text-[#787770]">
+                LOCAL EXTRACTOR · ZERO TOKENS
               </span>
             </div>
           </div>
 
           {chunks.length > 0 && (
-            <span className="rounded-full border border-blue-200 bg-blue-50 px-2.5 py-0.5 font-mono text-[11px] font-semibold text-blue-800 tabular-nums">
-              {chunks.length} chunks
+            <span className="rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#161614] tabular-nums">
+              {chunks.length} {chunks.length === 1 ? "chunk" : "chunks"}
             </span>
           )}
         </div>
 
-        <nav aria-label="Workspace tabs" className="mt-3 grid grid-cols-3 gap-1 rounded-lg bg-slate-100 p-1">
+        <nav aria-label="Workspace tabs" className="grid grid-cols-3 gap-2">
           {(
             [
-              { id: "extract", label: "Extract", Icon: PlayCircle },
-              { id: "chunks", label: `Chunks (${chunks.length})`, Icon: Layers },
-              { id: "runs", label: `Runs (${runs.length})`, Icon: Database },
+              { id: "extract", label: "Extract", Icon: Play },
+              { id: "chunks", label: `Chunks (${chunks.length})`, Icon: Rows },
+              { id: "runs", label: `History (${runs.length})`, Icon: ClockCounterClockwise },
             ] as const
           ).map(({ id, label, Icon }) => {
             const active = activeTab === id;
@@ -463,11 +482,13 @@ export function App() {
                 key={id}
                 type="button"
                 onClick={() => setActiveTab(id)}
-                className={`inline-flex min-h-[34px] cursor-pointer items-center justify-center gap-1.5 rounded-md px-2 text-xs font-semibold transition-all focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 ${
-                  active ? "bg-white text-slate-900 shadow-xs" : "text-slate-600 hover:text-slate-900"
+                className={`inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 border-b-2 px-2 text-xs font-semibold transition-colors ${
+                  active
+                    ? "border-[#18181B] text-[#161614]"
+                    : "border-transparent text-[#787770] hover:text-[#161614]"
                 }`}
               >
-                <Icon className="size-3.5" />
+                <Icon weight={active ? "fill" : "regular"} className="size-3.5" />
                 {label}
               </button>
             );
@@ -475,7 +496,7 @@ export function App() {
         </nav>
       </header>
 
-      <main className="flex flex-1 flex-col gap-3.5 p-4">
+      <main className="flex flex-1 flex-col gap-3 p-3.5">
         {activeTab === "extract" && (
           <>
             {runState.status === "blocked" && runState.blockReason && (
