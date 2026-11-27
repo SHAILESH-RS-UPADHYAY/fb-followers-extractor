@@ -1,0 +1,24 @@
+{
+  "name": "fb-followers-extractor",
+  "private": true,
+  "version": "1.0.0",
+  "description": "Zero-LLM-token Apify-alternative Facebook Followers & Following Extractor (Shared Core + Chrome Extension MV3 + Playwright CLI)",
+  "workspaces": [
+    "packages/*",
+    "apps/*"
+  ],
+  "scripts": {
+    "build": "npm --workspace=@fb-extractor/core run build && npm --workspace=@fb-extractor/extension run build && npm --workspace=@fb-extractor/cli run build",
+    "test": "vitest run",
+    "test:core": "vitest run tests/core",
+    "test:e2e": "vitest run tests/e2e",
+    "typecheck": "tsc --noEmit -p packages/core/tsconfig.json && tsc --noEmit -p apps/extension/tsconfig.json && tsc --noEmit -p apps/cli/tsconfig.json",
+    "extract": "npm --workspace=@fb-extractor/cli run extract --"
+  },
+  "devDependencies": {
+    "@types/node": "^22.10.2",
+    "tsx": "^4.19.2",
+    "typescript": "^5.7.2",
+    "vitest": "^2.1.8"
+  }
+}

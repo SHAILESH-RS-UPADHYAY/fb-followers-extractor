@@ -1,0 +1,7 @@
+node_modules/
+dist/
+storage/datasets/
+storage/browser-profile/
+.superpowers/
+.env
+*.log
