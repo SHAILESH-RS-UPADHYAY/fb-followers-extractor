@@ -361,9 +361,9 @@ export function App() {
           targets: parsed.valid,
           chunkSize,
           resultsLimit,
-          scrollDelayMinMs: 1200,
-          scrollDelayMaxMs: 2500,
-          maxIdleScrolls: 4,
+          scrollDelayMinMs: 1400,
+          scrollDelayMaxMs: 2800,
+          maxIdleScrolls: 8,
         },
       } satisfies ExtensionMessage);
     }

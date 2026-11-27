@@ -130,18 +130,34 @@ function isCandidateProfileNode(obj: Record<string, unknown>): boolean {
   const typename = typeof obj.__typename === "string" ? obj.__typename : null;
   if (typename && SKIP_TYPENAMES.has(typename)) return false;
 
-  const name = typeof obj.name === "string" ? obj.name.trim() : "";
+  const name = readNestedText(obj.name) ?? readNestedText(obj.title) ?? "";
   if (!name) return false;
 
   const rawUrl = readNestedText(obj.url) ?? readNestedText(obj.profile_url) ?? readNestedText(obj.uri);
-  const hasProfileId = typeof obj.id === "string" || typeof obj.id === "number";
+  const innerNode =
+    obj.node && typeof obj.node === "object" ? (obj.node as Record<string, unknown>) : null;
+  const hasProfileId =
+    typeof obj.id === "string" ||
+    typeof obj.id === "number" ||
+    typeof innerNode?.id === "string" ||
+    typeof innerNode?.id === "number";
   if (!rawUrl && !hasProfileId) return false;
 
   const hasProfileMarkers =
     typename === "User" ||
     typename === "Page" ||
     typename === "Profile" ||
-    Boolean(obj.profile_picture || obj.profile_url || obj.subtitle_text || obj.social_context || obj.friendship_status);
+    innerNode?.__typename === "User" ||
+    innerNode?.__typename === "Page" ||
+    innerNode?.__typename === "Profile" ||
+    Boolean(
+      obj.profile_picture ||
+        obj.profile_url ||
+        obj.subtitle_text ||
+        obj.social_context ||
+        obj.friendship_status ||
+        (obj.image && rawUrl)
+    );
 
   return hasProfileMarkers;
 }
@@ -150,14 +166,28 @@ function normalizeNodeToRecord(
   obj: Record<string, unknown>,
   ctx: ParseContext
 ): FollowerRecord | null {
-  const name = typeof obj.name === "string" ? obj.name.trim() : "";
+  const innerNode =
+    obj.node && typeof obj.node === "object" ? (obj.node as Record<string, unknown>) : null;
+
+  const name =
+    readNestedText(obj.name) ??
+    readNestedText(obj.title) ??
+    (innerNode ? readNestedText(innerNode.name) ?? readNestedText(innerNode.title) : null) ??
+    "";
   if (!name) return null;
 
   const rawUrl =
     readNestedText(obj.url) ??
     readNestedText(obj.profile_url) ??
     readNestedText(obj.uri) ??
-    (obj.id ? `https://www.facebook.com/profile.php?id=${String(obj.id)}` : null);
+    (innerNode
+      ? readNestedText(innerNode.url) ?? readNestedText(innerNode.profile_url)
+      : null) ??
+    (innerNode?.id
+      ? `https://www.facebook.com/profile.php?id=${String(innerNode.id)}`
+      : obj.id
+        ? `https://www.facebook.com/profile.php?id=${String(obj.id)}`
+        : null);
 
   if (!rawUrl) return null;
 
@@ -170,6 +200,7 @@ function normalizeNodeToRecord(
 
   const pathLower = new URL(canonicalUrl).pathname.toLowerCase();
   if (
+    pathLower === "/l.php" ||
     pathLower.startsWith("/groups/") ||
     pathLower.startsWith("/events/") ||
     pathLower.startsWith("/photo") ||
@@ -178,15 +209,17 @@ function normalizeNodeToRecord(
     return null;
   }
 
+  const rawId = innerNode?.id ?? obj.id;
   const profileId =
-    obj.id !== undefined && obj.id !== null && String(obj.id).trim()
-      ? String(obj.id).trim()
+    rawId !== undefined && rawId !== null && String(rawId).trim()
+      ? String(rawId).trim()
       : extractProfileIdFromUrl(canonicalUrl);
 
   const image =
     readNestedText(obj.profile_picture) ??
     readNestedText(obj.image) ??
     readNestedText(obj.avatar) ??
+    (innerNode ? readNestedText(innerNode.profile_picture) ?? readNestedText(innerNode.image) : null) ??
     null;
 
   const subtitle =
@@ -222,13 +255,13 @@ function normalizeNodeToRecord(
     location: details.location,
     workOrEducation: details.workOrEducation,
     mutualFriendsCount: details.mutualFriendsCount,
-    isVerified: Boolean(obj.is_verified),
-    entityType: toEntityType(obj.__typename),
+    isVerified: Boolean(obj.is_verified ?? innerNode?.is_verified),
+    entityType: toEntityType(innerNode?.__typename ?? obj.__typename),
     friendshipStatus:
-      typeof obj.friendship_status === "string"
-        ? obj.friendship_status
-        : typeof obj.subscribe_status === "string"
-          ? obj.subscribe_status
+      typeof (innerNode?.friendship_status ?? obj.friendship_status) === "string"
+        ? String(innerNode?.friendship_status ?? obj.friendship_status)
+        : typeof (innerNode?.subscribe_status ?? obj.subscribe_status) === "string"
+          ? String(innerNode?.subscribe_status ?? obj.subscribe_status)
           : null,
     sourceInput: ctx.sourceInput,
     sourceUrl: ctx.sourceUrl,

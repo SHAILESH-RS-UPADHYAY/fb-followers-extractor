@@ -12,7 +12,7 @@ const ctx = {
 };
 
 describe("extractRecordsFromDomCandidates", () => {
-  it("normalizes valid profile cards and filters Facebook chrome/navigation links", () => {
+  it("normalizes valid profile cards and filters Facebook chrome/navigation and self-header links", () => {
     const records = extractRecordsFromDomCandidates(
       [
         {
@@ -20,6 +20,22 @@ describe("extractRecordsFromDomCandidates", () => {
           title: "Random Group",
           image: null,
           subtitleLines: [],
+          isVerified: false,
+          actionLabel: null,
+        },
+        {
+          href: "https://www.facebook.com/l.php?u=https%3A%2F%2Fexample.com",
+          title: "Learn more",
+          image: null,
+          subtitleLines: [],
+          isVerified: false,
+          actionLabel: null,
+        },
+        {
+          href: "https://www.facebook.com/brand",
+          title: "1.6M followers",
+          image: null,
+          subtitleLines: ["1.6M followers · 2 following"],
           isVerified: false,
           actionLabel: null,
         },

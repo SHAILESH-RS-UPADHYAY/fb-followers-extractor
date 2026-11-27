@@ -116,4 +116,50 @@ describe("extractRecordsFromGraphqlPayload", () => {
     });
     expect(extractRecordsFromGraphqlPayload(nonProfile, ctx)).toEqual([]);
   });
+
+  it("extracts Facebook Collection Grid items using title.text, image.uri, and skips l.php", () => {
+    const gridPayload = JSON.stringify({
+      data: {
+        node: {
+          items: {
+            edges: [
+              {
+                node: {
+                  __typename: "AppCollectionItem",
+                  id: "app_item_1",
+                  title: { text: "Ashok Negi" },
+                  subtitle_text: { text: "Lives in Bengaluru · 4 mutual friends" },
+                  url: "https://www.facebook.com/ashok.negi.1069",
+                  image: { uri: "https://scontent.fbcdn.net/ashok.jpg" },
+                  node: {
+                    __typename: "User",
+                    id: "10000999888",
+                  },
+                },
+              },
+              {
+                node: {
+                  title: { text: "Learn more" },
+                  url: "https://www.facebook.com/l.php?u=https%3A%2F%2Fexample.com",
+                  image: { uri: "https://static.xx.fbcdn.net/icon.webp" },
+                },
+              },
+            ],
+          },
+        },
+      },
+    });
+
+    const records = extractRecordsFromGraphqlPayload(gridPayload, ctx);
+    expect(records).toHaveLength(1);
+    expect(records[0]).toMatchObject({
+      profileId: "10000999888",
+      username: "ashok.negi.1069",
+      title: "Ashok Negi",
+      image: "https://scontent.fbcdn.net/ashok.jpg",
+      location: "Bengaluru",
+      mutualFriendsCount: 4,
+      entityType: "User",
+    });
+  });
 });

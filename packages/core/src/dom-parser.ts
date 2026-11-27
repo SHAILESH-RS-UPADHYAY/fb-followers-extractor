@@ -18,6 +18,7 @@ export interface DomGateSignals {
 }
 
 const IGNORED_PATH_PREFIXES = [
+  "/l.php",
   "/groups",
   "/events",
   "/photo",
@@ -38,6 +39,8 @@ const IGNORED_PATH_PREFIXES = [
   "/notifications",
   "/messages",
 ];
+
+const COUNT_LABEL_REGEX = /^\d[\d.,]*\s*[KMB]?\s+(?:followers?|following|friends?|posts?|likes?)$/i;
 
 function isIgnoredFacebookPath(pathname: string): boolean {
   const lower = pathname.toLowerCase();
@@ -74,10 +77,19 @@ export function extractRecordsFromDomCandidates(
   ctx: ParseContext
 ): FollowerRecord[] {
   const records: FollowerRecord[] = [];
+  let canonicalSource: string | null = null;
+  try {
+    canonicalSource = canonicalizeProfileUrl(ctx.sourceUrl, {
+      allowLocalhost: ctx.allowLocalhost,
+    });
+  } catch {
+    canonicalSource = null;
+  }
 
   for (const candidate of candidates) {
     const title = candidate.title.trim();
     if (!title || !candidate.href || candidate.href.startsWith("#")) continue;
+    if (COUNT_LABEL_REGEX.test(title)) continue;
 
     let canonicalUrl: string;
     try {
@@ -87,6 +99,8 @@ export function extractRecordsFromDomCandidates(
     } catch {
       continue;
     }
+
+    if (canonicalSource && canonicalUrl === canonicalSource) continue;
 
     const parsedUrl = new URL(canonicalUrl);
     if (isIgnoredFacebookPath(parsedUrl.pathname)) continue;

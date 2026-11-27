@@ -164,6 +164,26 @@ function checkGate(session: ActiveScanSession): boolean {
   return false;
 }
 
+function scrollFacebookContainers(): void {
+  const step = Math.max(480, Math.round(window.innerHeight * 0.85));
+  window.scrollBy({ top: step, behavior: "smooth" });
+
+  const main = document.querySelector('[role="main"]');
+  if (main) {
+    const scrollables = Array.from(main.querySelectorAll<HTMLElement>("div")).filter(
+      (el) => el.scrollHeight > el.clientHeight + 80
+    );
+    for (const container of scrollables.slice(0, 3)) {
+      container.scrollBy({ top: step, behavior: "smooth" });
+    }
+    const items = main.querySelectorAll('[role="listitem"], a[href]');
+    const last = items[items.length - 1];
+    if (last && "scrollIntoView" in last) {
+      (last as HTMLElement).scrollIntoView({ behavior: "smooth", block: "end" });
+    }
+  }
+}
+
 async function runScrollLoop(session: ActiveScanSession): Promise<void> {
   await sleep(900);
 
@@ -181,16 +201,16 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
     });
     const addedFromDom = emitUniqueRecords(session, domRecords);
 
-    window.scrollBy({
-      top: Math.max(420, Math.round(window.innerHeight * 0.85)),
-      behavior: "smooth",
-    });
+    scrollFacebookContainers();
 
     await sleep(randomBetween(session.scrollDelayMinMs, session.scrollDelayMaxMs));
     if (session.stopped || activeSession !== session) return;
 
+    const isLoadingSpinnerVisible = Boolean(
+      document.querySelector('[role="main"] [role="progressbar"], [aria-label*="Loading"]')
+    );
     const currentHeight = document.documentElement.scrollHeight;
-    if (currentHeight <= lastHeight && addedFromDom === 0) {
+    if (currentHeight <= lastHeight && addedFromDom === 0 && !isLoadingSpinnerVisible) {
       idleCycles++;
     } else {
       idleCycles = 0;
