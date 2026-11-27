@@ -103,18 +103,28 @@ export interface ExtractorInput {
 ```
 
 ### Output Record Schema (`FollowerRecord`)
-Directly preserves Apify's primary fields and adds deterministic deduplication and audit metadata:
+Directly preserves Apify's primary fields (`followType`, `url`, `image`, `title`, `subtitle`) and adds deterministic identity, parsed context, and rich metadata extracted from GraphQL & DOM cards:
 
 ```typescript
 export interface FollowerRecord {
   followType: FollowType;
-  profileId: string;        // Numeric ID or canonical username slug
-  title: string;            // Display name
-  url: string;              // Canonical profile URL
-  image: string | null;     // Profile avatar URL
-  subtitle: string | null;  // Mutual friends / bio / category subtext
-  sourceUrl: string;        // Target page URL being extracted
-  extractedAt: string;      // ISO-8601 UTC timestamp
+  profileId: string;              // Numeric ID or canonical username slug
+  username: string | null;        // Handle / vanity slug if present
+  title: string;                  // Display name
+  url: string;                    // Canonical profile URL
+  image: string | null;           // Profile avatar URL
+  subtitle: string | null;        // Raw subtitle line (e.g. "3 mutual friends · Lives in Delhi")
+  bio: string | null;             // Bio / category / description text when exposed in card/GraphQL
+  category: string | null;        // Page category or role tag if present
+  location: string | null;        // Parsed "Lives in ..." / "From ..." snippet
+  workOrEducation: string | null; // Parsed "Works at ..." / "Studies at ..." snippet
+  mutualFriendsCount: number | null; // Numeric count parsed from mutual friends subtitle
+  isVerified: boolean;            // Blue verification badge flag
+  entityType: "User" | "Page" | "Profile" | "Unknown";
+  friendshipStatus: string | null; // GraphQL / button relationship state if exposed
+  sourceInput: string;            // Original URL, @handle, ID, or profile name pasted by user
+  sourceUrl: string;              // Normalized target page URL being extracted
+  extractedAt: string;            // ISO-8601 UTC timestamp
 }
 ```
 
@@ -141,12 +151,13 @@ export type BlockReason =
 
 ## 4. Zero-Token Extraction Engine (`packages/core`)
 
-### 4.1 URL Normalization (`url.ts`)
-- Accepts `https://www.facebook.com/PageName`, `https://m.facebook.com/...`, `https://web.facebook.com/...`, `https://www.facebook.com/profile.php?id=1000...`, or URLs that already contain `/followers` or `/following` (`sk=followers`).
-- Canonicalizes domain to `https://www.facebook.com`, strips tracking query parameters (`fbclid`, `mibextid`, `ref`), and produces the exact target URL:
-  - `profile.php?id=123` -> `https://www.facebook.com/profile.php?id=123&sk=<followType>`
-  - `<slug>` -> `https://www.facebook.com/<slug>/<followType>`
-- Rejects non-Facebook URLs cleanly with explicit validation errors.
+### 4.1 URL & Profile Name Normalization (`url.ts`)
+- Accepts full Facebook URLs (`https://www.facebook.com/PageName`, `https://m.facebook.com/...`, `https://web.facebook.com/...`, `https://www.facebook.com/profile.php?id=1000...`, or URLs with `/followers` / `/following`), **as well as bare inputs**:
+  - Bare `@handle` or `username` (e.g., `Cristiano`, `@zuck`, `nasa.earth`) -> `https://www.facebook.com/<username>/<followType>`
+  - Bare numeric profile ID (e.g., `100001234567890`) -> `https://www.facebook.com/profile.php?id=<id>&sk=<followType>`
+  - Multi-word display name (e.g., `"Virat Kohli"`): resolves cleanly to a Facebook people/pages search URL (`https://www.facebook.com/search/top/?q=<encoded>`) with a clear UI hint or opens the first exact profile match when run interactively, while standard usernames/URLs jump directly to `/followers` or `/following`.
+- Canonicalizes domain to `https://www.facebook.com`, strips tracking query parameters (`fbclid`, `mibextid`, `ref`), and preserves `sourceInput`.
+- Rejects non-Facebook external URLs cleanly with explicit validation errors.
 
 ### 4.2 Dual-Layer Extraction (Network GraphQL + DOM Fallback)
 1. **Primary Layer — Passive GraphQL Response Parser (`graphql-parser.ts`)**:
@@ -181,7 +192,7 @@ export type BlockReason =
   - Also supports flat Apify-compatible JSON array export (`[{ followType, url, image, title, subtitle, ... }]`) via an export option toggle.
 - **CSV Export**:
   - UTF-8 BOM (`\uFEFF`) prefix so Excel opens Unicode/emoji display names cleanly.
-  - Exact header row: `followType,profileId,title,url,image,subtitle,sourceUrl,extractedAt`.
+  - Exact header row: `followType,profileId,username,title,url,image,subtitle,bio,category,location,workOrEducation,mutualFriendsCount,isVerified,entityType,friendshipStatus,sourceInput,sourceUrl,extractedAt`.
   - RFC 4180 quoting for commas, double quotes (`""`), and newlines (`\r` / `\n`).
 
 ---
@@ -221,8 +232,8 @@ Service Worker (background/index.ts + chrome.storage.local state)
   - Bundled `@fontsource-variable/plus-jakarta-sans` (UI) + `@fontsource-variable/jetbrains-mono` (`tabular-nums` for counts, chunk indices, timers, profile IDs).
   - Cool crisp canvas `#F8FAFC`, pure surface `#FFFFFF`, hairline borders `#E2E8F0`, slate ink `#0F172A` / `#475569`, single Cobalt primary accent `#2563EB` (`<=10%` area), semantic status badges (Emerald/Amber/Rose), WCAG AA `>=4.5:1` contrast, `44px` minimum primary button targets, and `prefers-reduced-motion` support.
 - **Three Focused Views (Tabs)**:
-  1. **Extract**: URL list textarea (single or multi-URL), `Followers` / `Following` toggle group, `Chunk Size` selector (`100` / `250` / `500` / `1000`), `Max Results` input, primary `Start Extraction` / `Pause` / `Resume` controls, and live progress card (extracted count, active chunk progress bar, current URL, gate alerts with one-click `Resume after resolving`).
-  2. **Chunks**: Live stream of finalized and active chunks (`Chunk #001 · 500 rows`), per-chunk `JSON` & `CSV` download buttons, `Preview Rows` drawer/table showing avatar fallback + title + subtitle + profile link, and `Export Merged JSON / CSV`.
+  1. **Extract**: Multi-line URL / username / profile-ID input textarea (paste links, `@handles`, usernames, or IDs), `Followers` / `Following` toggle group, `Chunk Size` selector (`100` / `250` / `500` / `1000`), `Max Results` input, primary `Start Extraction` / `Pause` / `Resume` controls, and live progress card (extracted count, active chunk progress bar, current target, gate alerts with one-click `Resume after resolving`).
+  2. **Chunks**: Live stream of finalized and active chunks (`Chunk #001 · 500 rows`), per-chunk `JSON` & `CSV` download buttons, `Preview Rows` drawer/table showing avatar fallback + name + username + verified badge + subtitle/bio/location/work + profile link, and `Export Merged JSON / CSV`.
   3. **Runs**: Local IndexedDB run history with status badges, resume/re-open, and delete-run cleanup.
 
 ---
