@@ -6,7 +6,7 @@ A **zero-LLM-token, zero-Apify-credit** local alternative to `apify/facebook-fol
 
 - **Zero LLM / API Token Cost**: Pure deterministic JavaScript/TypeScript GraphQL response interception + DOM card parsing fallback.
 - **Apify-Compatible Input & Enriched Output**: Accepts URLs, `@handles`, bare usernames, or numeric profile IDs, and exports 18 structured fields (`followType`, `profileId`, `username`, `title`, `url`, `image`, `subtitle`, `bio`, `category`, `location`, `workOrEducation`, `mutualFriendsCount`, `isVerified`, `entityType`, `friendshipStatus`, `sourceInput`, `sourceUrl`, `extractedAt`).
-- **Chunked Local Downloads**: Configure custom chunk sizes (`100` / `250` / `500` / `1,000`) and max follower limits (`All`, `500`, `1K`, `2.5K`, `5K`, `10K`, or custom) with instant per-chunk JSON/CSV download or merged export.
+- **Chunked Local Downloads**: Configure custom chunk sizes (`100` / `250` / `500` / `1,000` / `2,500` / `5,000`) and max follower limits (`All`, `500`, `1K`, `10K`, `50K`, `100K`, `500K`, `1M`, or custom) with IndexedDB `unlimitedStorage` persistence, paginated chunk browsing, and streaming Blob JSON/CSV exports.
 - **Respects Platform Gates**: Uses your own logged-in Chrome browser (Extension) or persistent local Playwright profile (`apps/cli`). Automatically pauses on login walls, privacy restrictions, rate limits, or security checks, and scrubs sensitive cookies/tokens (`c_user`, `xs`, `fb_dtsg`, `lsd`, `Authorization`) from diagnostics.
 
 ## Workspace Layout

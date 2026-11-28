@@ -25,6 +25,33 @@ export class ChunkManager {
   private totalAccepted = 0;
   private chunksEmitted = 0;
 
+  private compactUrlKey(canonicalUrl: string): string {
+    const fbPrefix = "https://www.facebook.com";
+    if (canonicalUrl.startsWith(fbPrefix)) {
+      return `u:${canonicalUrl.slice(fbPrefix.length) || "/"}`;
+    }
+    return `url:${canonicalUrl}`;
+  }
+
+  private addRawSeedKey(rawKey: string): void {
+    const key = rawKey.trim();
+    if (!key) return;
+    if (key.startsWith("http://") || key.startsWith("https://")) {
+      try {
+        const canonical = canonicalizeProfileUrl(key, {
+          allowLocalhost: this.allowLocalhost,
+        });
+        this.seenKeys.add(this.compactUrlKey(canonical));
+        return;
+      } catch {
+        this.seenKeys.add(`url:${key}`);
+        return;
+      }
+    }
+    this.seenKeys.add(key);
+    this.seenKeys.add(`id:${key}`);
+  }
+
   constructor(options: ChunkManagerOptions) {
     this.chunkSize = Math.max(1, options.chunkSize);
     this.resultsLimit = Math.max(0, options.resultsLimit);
@@ -34,12 +61,44 @@ export class ChunkManager {
 
     if (options.seedKeys) {
       for (const key of options.seedKeys) {
-        if (key) {
-          this.seenKeys.add(key);
-          this.seenKeys.add(`id:${key}`);
-        }
+        this.addRawSeedKey(key);
       }
     }
+  }
+
+  /**
+   * Registers previously saved records into the deduplication set using compact keys
+   * so resume flows can stream chunks from IndexedDB without holding a massive key array.
+   */
+  seedRecords(records: ReadonlyArray<{ profileId?: string; url?: string }>): number {
+    let seeded = 0;
+    for (const rec of records) {
+      let keys = this.computeKeys(rec as FollowerRecord);
+      if (keys.length === 0 && rec.profileId) {
+        keys = [`id:${rec.profileId}`];
+      }
+      if (keys.length === 0) continue;
+      for (const k of keys) {
+        this.seenKeys.add(k);
+      }
+      seeded++;
+    }
+    return seeded;
+  }
+
+  /**
+   * Registers an already-persisted IndexedDB chunk during resume so dedupe keys,
+   * totalAccepted, chunksEmitted, and nextChunkIndex stay exact without buffering full records.
+   */
+  seedChunkFromDb(
+    records: ReadonlyArray<{ profileId?: string; url?: string }>,
+    chunkIndex: number
+  ): number {
+    this.seedRecords(records);
+    this.totalAccepted += records.length;
+    this.chunksEmitted++;
+    this.nextChunkIndex = Math.max(this.nextChunkIndex, chunkIndex + 1);
+    return records.length;
   }
 
   private computeKeys(record: FollowerRecord): string[] {
@@ -47,13 +106,15 @@ export class ChunkManager {
     if (record.profileId) {
       keys.push(`id:${record.profileId}`);
     }
-    try {
-      const canonical = canonicalizeProfileUrl(record.url, {
-        allowLocalhost: this.allowLocalhost,
-      });
-      keys.push(`url:${canonical}`);
-    } catch {
-      if (record.url) keys.push(`url:${record.url}`);
+    if (record.url) {
+      try {
+        const canonical = canonicalizeProfileUrl(record.url, {
+          allowLocalhost: this.allowLocalhost,
+        });
+        keys.push(this.compactUrlKey(canonical));
+      } catch {
+        keys.push(`url:${record.url}`);
+      }
     }
     return keys;
   }

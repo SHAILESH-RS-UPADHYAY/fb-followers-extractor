@@ -10,7 +10,15 @@ export default defineManifest((config) => ({
   version: pkg.version,
   description:
     "Zero-token local extractor for Facebook followers and following lists with chunked JSON and CSV exports.",
-  permissions: ["storage", "tabs", "scripting", "sidePanel", "downloads", "alarms"],
+  permissions: [
+    "storage",
+    "tabs",
+    "scripting",
+    "sidePanel",
+    "downloads",
+    "alarms",
+    "unlimitedStorage",
+  ],
   host_permissions: ["https://*.facebook.com/*"],
   action: {
     default_title: "Open Followers Extractor",

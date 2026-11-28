@@ -118,6 +118,11 @@ describe("Extension Side Panel UI Verification", () => {
       await pacingGroup.getByRole("button", { name: /Gentle \(Recommended\)/i }).waitFor({ state: "visible" });
       await pacingGroup.getByRole("button", { name: /Standard/i }).waitFor({ state: "visible" });
 
+      const presetsGroup = page.getByLabel("Quick follower limit presets");
+      await presetsGroup.getByRole("button", { name: "100K", exact: true }).waitFor({ state: "visible" });
+      await presetsGroup.getByRole("button", { name: "1M", exact: true }).waitFor({ state: "visible" });
+      await page.locator("#chunk-size-select option[value='5000']").waitFor({ state: "attached" });
+
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );

@@ -1,16 +1,28 @@
-import { DownloadSimple, Eye, FileCsv, FileJs, Rows } from "@phosphor-icons/react";
-import type { StoredChunkRecord } from "../db/chunk-store";
+import { useMemo, useState } from "react";
+import {
+  CaretLeft,
+  CaretRight,
+  DownloadSimple,
+  Eye,
+  FileCsv,
+  FileJs,
+  Rows,
+} from "@phosphor-icons/react";
+import type { StoredChunkMeta } from "../db/chunk-store";
 
 interface ChunkStreamPanelProps {
-  chunks: StoredChunkRecord[];
+  chunks: StoredChunkMeta[];
   bufferedCount: number;
-  onDownloadChunkJson: (chunk: StoredChunkRecord) => void;
-  onDownloadChunkCsv: (chunk: StoredChunkRecord) => void;
-  onPreviewChunk: (chunk: StoredChunkRecord) => void;
+  isExportingMerged?: "csv" | "json" | null;
+  onDownloadChunkJson: (chunk: StoredChunkMeta) => void;
+  onDownloadChunkCsv: (chunk: StoredChunkMeta) => void;
+  onPreviewChunk: (chunk: StoredChunkMeta) => void;
   onDownloadMergedJson: () => void;
   onDownloadMergedCsv: () => void;
   onFlushBuffer: () => void;
 }
+
+const PAGE_SIZE = 25;
 
 function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -21,6 +33,7 @@ function formatBytes(bytes: number): string {
 export function ChunkStreamPanel({
   chunks,
   bufferedCount,
+  isExportingMerged = null,
   onDownloadChunkJson,
   onDownloadChunkCsv,
   onPreviewChunk,
@@ -28,7 +41,22 @@ export function ChunkStreamPanel({
   onDownloadMergedCsv,
   onFlushBuffer,
 }: ChunkStreamPanelProps) {
-  const totalRows = chunks.reduce((sum, chunk) => sum + chunk.records.length, 0);
+  const [page, setPage] = useState(0);
+  const [sortOrder, setSortOrder] = useState<"asc" | "desc">("asc");
+
+  const totalRows = useMemo(
+    () => chunks.reduce((sum, chunk) => sum + chunk.recordCount, 0),
+    [chunks]
+  );
+
+  const orderedChunks = useMemo(
+    () => (sortOrder === "asc" ? chunks : [...chunks].reverse()),
+    [chunks, sortOrder]
+  );
+
+  const totalPages = Math.max(1, Math.ceil(orderedChunks.length / PAGE_SIZE));
+  const safePage = Math.min(page, totalPages - 1);
+  const visibleChunks = orderedChunks.slice(safePage * PAGE_SIZE, (safePage + 1) * PAGE_SIZE);
 
   if (chunks.length === 0 && bufferedCount === 0) {
     return (
@@ -45,9 +73,9 @@ export function ChunkStreamPanel({
 
   return (
     <div className="flex flex-col gap-3">
-      {chunks.length > 0 && (
+      {(chunks.length > 0 || bufferedCount > 0) && (
         <div className="flex flex-col gap-2.5 rounded-md border border-[#E5E4DE] bg-white p-3.5">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-2">
             <span className="text-xs font-semibold text-[#161614]">Merged Dataset Export</span>
             <span className="font-mono text-xs text-[#575650] tabular-nums">
               {totalRows.toLocaleString()} {totalRows === 1 ? "row" : "rows"} · {chunks.length}{" "}
@@ -57,19 +85,21 @@ export function ChunkStreamPanel({
           <div className="grid grid-cols-2 gap-2">
             <button
               type="button"
+              disabled={isExportingMerged !== null}
               onClick={onDownloadMergedCsv}
-              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#18181B] px-3 text-xs font-semibold text-white hover:bg-[#27272A]"
+              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md bg-[#18181B] px-3 text-xs font-semibold text-white hover:bg-[#27272A] disabled:cursor-wait disabled:opacity-60"
             >
               <FileCsv weight="bold" className="size-4" />
-              All CSV
+              {isExportingMerged === "csv" ? "Building CSV..." : "All CSV"}
             </button>
             <button
               type="button"
+              disabled={isExportingMerged !== null}
               onClick={onDownloadMergedJson}
-              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-white px-3 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3]"
+              className="inline-flex min-h-[38px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-white px-3 text-xs font-semibold text-[#161614] hover:bg-[#F7F6F3] disabled:cursor-wait disabled:opacity-60"
             >
               <FileJs weight="bold" className="size-4" />
-              All JSON
+              {isExportingMerged === "json" ? "Building JSON..." : "All JSON"}
             </button>
           </div>
         </div>
@@ -94,11 +124,50 @@ export function ChunkStreamPanel({
         </div>
       )}
 
+      {chunks.length > PAGE_SIZE && (
+        <div className="flex items-center justify-between gap-2 rounded-md border border-[#E5E4DE] bg-white px-3 py-2">
+          <button
+            type="button"
+            onClick={() => {
+              setSortOrder((prev) => (prev === "asc" ? "desc" : "asc"));
+              setPage(0);
+            }}
+            className="cursor-pointer rounded border border-[#E5E4DE] bg-[#F7F6F3] px-2 py-1 font-mono text-[11px] font-medium text-[#161614] hover:bg-[#EFECE6]"
+          >
+            {sortOrder === "asc" ? "Order: #001 ↑" : "Order: Latest ↓"}
+          </button>
+
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              aria-label="Previous chunk page"
+              disabled={safePage === 0}
+              onClick={() => setPage((p) => Math.max(0, p - 1))}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded border border-[#D0CEC5] bg-white text-[#161614] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <CaretLeft weight="bold" className="size-3.5" />
+            </button>
+            <span className="font-mono text-[11px] text-[#575650] tabular-nums">
+              {safePage + 1}/{totalPages}
+            </span>
+            <button
+              type="button"
+              aria-label="Next chunk page"
+              disabled={safePage >= totalPages - 1}
+              onClick={() => setPage((p) => Math.min(totalPages - 1, p + 1))}
+              className="inline-flex size-7 cursor-pointer items-center justify-center rounded border border-[#D0CEC5] bg-white text-[#161614] hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              <CaretRight weight="bold" className="size-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
+
       <ul
         className="divide-y divide-[#E5E4DE] rounded-md border border-[#E5E4DE] bg-white"
         aria-label="Finalized chunks"
       >
-        {chunks.map((chunk) => (
+        {visibleChunks.map((chunk) => (
           <li key={chunk.id} className="flex flex-col gap-2.5 p-3.5">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2">
@@ -106,7 +175,7 @@ export function ChunkStreamPanel({
                   #{String(chunk.chunkIndex).padStart(3, "0")}
                 </span>
                 <span className="font-mono text-xs font-semibold text-[#161614] tabular-nums">
-                  {chunk.records.length.toLocaleString()} rows
+                  {chunk.recordCount.toLocaleString()} rows
                 </span>
               </div>
               <span className="font-mono text-[11px] text-[#575650] tabular-nums">

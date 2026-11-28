@@ -1,10 +1,12 @@
 import { scrubSensitiveText } from "@fb-extractor/core";
 import mainWorldHookPath from "../content/main-world-hook?script&module";
 import contentExtractorPath from "../content/content-extractor?script";
+import { enqueuePendingBatch, getRunSummary } from "../shared/chunk-store";
 import type { ExtensionMessage, PersistedRunState } from "../shared/messages";
 import { createInitialRunState, loadRunState, saveRunState } from "../shared/run-state";
 
 const HEARTBEAT_ALARM = "fb-ext-run-heartbeat";
+let offPanelQueueChain: Promise<void> = Promise.resolve();
 
 async function ensureMainWorldHookRegistered(): Promise<void> {
   try {
@@ -313,6 +315,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
         interTargetDelayMs: message.payload.interTargetDelayMs,
         pacingNote: null,
         maxIdleScrolls: message.payload.maxIdleScrolls,
+        offPanelQueuedCount: 0,
         startedAt: new Date().toISOString(),
         activeTabId: prev.activeTabId,
       };
@@ -348,6 +351,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
         ...state,
         status: state.runId ? "completed" : "idle",
         pacingNote: null,
+        offPanelQueuedCount: 0,
       });
       await chrome.alarms.clear(HEARTBEAT_ALARM);
       await broadcastState(completed);
@@ -357,16 +361,17 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
 
     if (message.type === "RESUME_RUN") {
       const state = await loadRunState();
+      const cleared = { ...state, pacingNote: null, offPanelQueuedCount: 0 };
       if (state.activeTabId !== null) {
         try {
-          await injectAndBeginScan(state.activeTabId, state);
+          await injectAndBeginScan(state.activeTabId, cleared);
           sendResponse({ ok: true });
           return;
         } catch {
           // Fall back to opening the current target URL in a fresh tab
         }
       }
-      await navigateToTarget({ ...state, pacingNote: null });
+      await navigateToTarget(cleared);
       sendResponse({ ok: true });
       return;
     }
@@ -432,16 +437,42 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
 
     if (message.type === "EXTRACTED_BATCH") {
       try {
-        const contexts = await chrome.runtime.getContexts?.({
-          contextTypes: [chrome.runtime.ContextType.SIDE_PANEL],
-        });
-        const hasOpenPanel = Array.isArray(contexts) && contexts.length > 0;
+        const contexts = await chrome.runtime.getContexts?.({});
+        const hasOpenPanel = Array.isArray(contexts)
+          ? contexts.some((c) => c.documentUrl?.includes("sidepanel"))
+          : false;
         if (!hasOpenPanel) {
-          const key = "fb_ext_pending_batches";
-          const stored = await chrome.storage.local.get(key);
-          const queue = Array.isArray(stored[key]) ? stored[key] : [];
-          queue.push({ runId: message.payload.runId, records: message.payload.records });
-          await chrome.storage.local.set({ [key]: queue.slice(-200) });
+          offPanelQueueChain = offPanelQueueChain.then(async () => {
+            await enqueuePendingBatch(message.payload.runId, message.payload.records);
+            const state = await loadRunState();
+            if (state.runId !== message.payload.runId) return;
+
+            const nextQueued = (state.offPanelQueuedCount ?? 0) + message.payload.records.length;
+            const summary = await getRunSummary(state.runId);
+            const estimatedTotal = (summary?.totalRecords ?? 0) + nextQueued;
+
+            if (
+              state.resultsLimit > 0 &&
+              state.status === "running" &&
+              estimatedTotal >= state.resultsLimit
+            ) {
+              await stopActiveTabScan(state.activeTabId);
+              const pausedAtLimit = await saveRunState({
+                ...state,
+                status: "paused",
+                offPanelQueuedCount: nextQueued,
+                pacingNote: `Reached ${state.resultsLimit.toLocaleString()} limit while panel closed. Reopen panel to finalize chunks.`,
+              });
+              await chrome.alarms.clear(HEARTBEAT_ALARM);
+              await broadcastState(pausedAtLimit);
+            } else {
+              await saveRunState({
+                ...state,
+                offPanelQueuedCount: nextQueued,
+              });
+            }
+          });
+          await offPanelQueueChain;
         }
       } catch {
         // Ignore context check errors

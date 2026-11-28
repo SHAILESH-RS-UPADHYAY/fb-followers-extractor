@@ -21,7 +21,7 @@ interface UrlInputPanelProps {
   onStartRun: () => void;
 }
 
-const CHUNK_PRESETS = [100, 250, 500, 1000, 2000];
+const CHUNK_PRESETS = [100, 250, 500, 1000, 2500, 5000];
 const RELATIONSHIP_OPTIONS: Array<{ value: FollowSelection; label: string }> = [
   { value: "followers", label: "Followers" },
   { value: "following", label: "Following" },
@@ -31,9 +31,11 @@ const LIMIT_PRESETS = [
   { label: "All", value: 0 },
   { label: "500", value: 500 },
   { label: "1K", value: 1000 },
-  { label: "2.5K", value: 2500 },
-  { label: "5K", value: 5000 },
   { label: "10K", value: 10000 },
+  { label: "50K", value: 50000 },
+  { label: "100K", value: 100000 },
+  { label: "500K", value: 500000 },
+  { label: "1M", value: 1000000 },
 ];
 const PACING_OPTIONS: Array<{ value: PacingMode; label: string; hint: string }> = [
   { value: "gentle", label: "Gentle (Recommended)", hint: "4–7s · 25s rest/100" },
@@ -215,7 +217,7 @@ export function UrlInputPanel({
               {resultsLimit === 0 ? "All visible" : `${resultsLimit.toLocaleString()} max`}
             </span>
           </div>
-          <div className="grid grid-cols-6 gap-1" aria-label="Quick follower limit presets">
+          <div className="grid grid-cols-4 gap-1" aria-label="Quick follower limit presets">
             {LIMIT_PRESETS.map((preset) => {
               const active = resultsLimit === preset.value;
               return (

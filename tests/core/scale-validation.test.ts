@@ -3,9 +3,15 @@ import {
   ChunkManager,
   CSV_COLUMNS,
   extractRecordsFromGraphqlPayload,
+  serializeCsvHeader,
+  serializeCsvRows,
+  serializeJsonStreamChunk,
+  serializeJsonStreamHead,
+  serializeJsonStreamTail,
   serializeRecordsToCsv,
   serializeRecordsToJson,
   type FollowerChunk,
+  type FollowerRecord,
 } from "../../packages/core/src/index";
 
 function makeBatchPayload(startIdx: number, count: number, includeDuplicateId?: string): string {
@@ -131,5 +137,111 @@ describe("1K to 10K Scale Extraction & Export Validation", () => {
 
     expect(manager.getStats().totalAccepted).toBe(1500);
     expect(chunks.map((c) => c.records.length)).toEqual([1000, 500]);
+  });
+
+  it("handles 100,000+ record chunked extraction, resume seeding, and streaming CSV/JSON assembly cleanly", async () => {
+    const firstPhaseChunks: FollowerChunk[] = [];
+    const manager1 = new ChunkManager({
+      chunkSize: 5000,
+      resultsLimit: 100000,
+      onChunkReady: (chunk) => {
+        firstPhaseChunks.push(chunk);
+      },
+    });
+
+    const makeSyntheticBatch = (start: number, count: number): FollowerRecord[] => {
+      const batch: FollowerRecord[] = [];
+      for (let i = 0; i < count; i++) {
+        const id = String(10000000 + start + i);
+        batch.push({
+          followType: "followers",
+          profileId: id,
+          username: `scale.user.${start + i}`,
+          title: `Scale User ${start + i}`,
+          url: `https://www.facebook.com/scale.user.${start + i}`,
+          image: null,
+          subtitle: "3 mutual friends",
+          bio: null,
+          category: null,
+          location: null,
+          workOrEducation: null,
+          mutualFriendsCount: 3,
+          isVerified: false,
+          entityType: "User",
+          friendshipStatus: null,
+          sourceInput: "ScaleTarget",
+          sourceUrl: "https://www.facebook.com/ScaleTarget/followers",
+          extractedAt: "2026-11-28T08:00:00.000Z",
+        });
+      }
+      return batch;
+    };
+
+    // Phase 1: First 50,000 rows in 10 x 5,000 chunks
+    for (let offset = 1; offset <= 50000; offset += 5000) {
+      await manager1.addBatch(makeSyntheticBatch(offset, 5000));
+    }
+    await manager1.flush();
+    expect(firstPhaseChunks).toHaveLength(10);
+
+    // Phase 2: Simulate resume via cursor-style seedChunkFromDb (no giant seedKeys array) + next 50,000
+    const allChunks: FollowerChunk[] = [...firstPhaseChunks];
+    const manager2 = new ChunkManager({
+      chunkSize: 5000,
+      resultsLimit: 100000,
+      onChunkReady: (chunk) => {
+        allChunks.push(chunk);
+      },
+    });
+    for (const persisted of firstPhaseChunks) {
+      manager2.seedChunkFromDb(persisted.records, persisted.chunkIndex);
+    }
+    expect(manager2.getStats().totalAccepted).toBe(50000);
+
+    // Feed overlapping + new 50,000 records
+    await manager2.addBatch(makeSyntheticBatch(1, 500)); // duplicate overlap must be skipped
+    for (let offset = 50001; offset <= 100000; offset += 5000) {
+      await manager2.addBatch(makeSyntheticBatch(offset, 5000));
+    }
+    await manager2.flush();
+
+    expect(manager2.getStats().totalAccepted).toBe(100000);
+    expect(allChunks).toHaveLength(20);
+    expect(allChunks[10]?.chunkIndex).toBe(11);
+    expect(allChunks[19]?.chunkIndex).toBe(20);
+
+    // Stream CSV parts + JSON stream parts without single huge string build
+    const csvParts: string[] = [serializeCsvHeader()];
+    const jsonBodyParts: string[] = [];
+    let streamedRows = 0;
+    for (const chunk of allChunks) {
+      csvParts.push(serializeCsvRows(chunk.records));
+      const jsonPart = serializeJsonStreamChunk(chunk.records, streamedRows > 0, { flat: true });
+      if (jsonPart) jsonBodyParts.push(jsonPart);
+      streamedRows += chunk.records.length;
+    }
+
+    expect(streamedRows).toBe(100000);
+    const mergedCsv = csvParts.join("");
+    expect(mergedCsv.startsWith("\uFEFF")).toBe(true);
+    expect(mergedCsv.slice(1).trimEnd().split("\r\n")).toHaveLength(100001);
+
+    const sampleJson =
+      serializeJsonStreamHead(
+        {
+          runId: "scale_100k",
+          source: "https://www.facebook.com/ScaleTarget/followers",
+          followType: "followers",
+          chunkIndex: 0,
+          itemCount: streamedRows,
+          extractedAt: "2026-11-28T08:00:00.000Z",
+        },
+        { flat: true }
+      ) +
+      jsonBodyParts[0]! +
+      serializeJsonStreamTail({ flat: true });
+    const parsedFirstChunk = JSON.parse(sampleJson);
+    expect(parsedFirstChunk).toHaveLength(5000);
+    expect(parsedFirstChunk[0].profileId).toBe("10000001");
   });
 });

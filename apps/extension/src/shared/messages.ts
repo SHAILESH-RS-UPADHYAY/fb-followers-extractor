@@ -25,6 +25,7 @@ export interface PersistedRunState {
   interTargetDelayMs: number;
   pacingNote: string | null;
   maxIdleScrolls: number;
+  offPanelQueuedCount?: number;
   startedAt: string | null;
   updatedAt: string;
   lastError: string | null;

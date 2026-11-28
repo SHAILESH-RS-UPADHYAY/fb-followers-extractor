@@ -23,6 +23,7 @@ export function createInitialRunState(): PersistedRunState {
     interTargetDelayMs: gentle.interTargetDelayMs,
     pacingNote: null,
     maxIdleScrolls: 8,
+    offPanelQueuedCount: 0,
     startedAt: null,
     updatedAt: new Date().toISOString(),
     lastError: null,

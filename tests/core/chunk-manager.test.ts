@@ -84,4 +84,32 @@ describe("ChunkManager", () => {
     expect(flushed?.chunkIndex).toBe(5);
     expect(flushed?.records.map((r) => r.profileId)).toEqual(["fresh_1", "fresh_2"]);
   });
+
+  it("deduplicates resumed URLs via seedKeys and streaming seedRecords", async () => {
+    const emitted: FollowerChunk[] = [];
+    const manager = new ChunkManager({
+      chunkSize: 10,
+      resultsLimit: 0,
+      seedKeys: ["https://www.facebook.com/already.via.url"],
+      onChunkReady: (chunk) => {
+        emitted.push(chunk);
+      },
+    });
+
+    const seeded = manager.seedRecords([
+      { profileId: "1000999", url: "https://www.facebook.com/seeded.by.stream" },
+    ]);
+    expect(seeded).toBe(1);
+
+    const res = await manager.addBatch([
+      makeRecord("other_id", "https://m.facebook.com/already.via.url?ref=share"),
+      makeRecord("other_id_2", "https://www.facebook.com/seeded.by.stream"),
+      makeRecord("1000999", "https://www.facebook.com/renamed.slug"),
+      makeRecord("fresh_unique"),
+    ]);
+
+    expect(res.added).toBe(1);
+    const flushed = await manager.flush();
+    expect(flushed?.records.map((r) => r.profileId)).toEqual(["fresh_unique"]);
+  });
 });

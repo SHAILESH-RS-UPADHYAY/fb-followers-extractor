@@ -2,23 +2,33 @@ import {
   ChunkManager,
   expandBulkInputs,
   getPacingConfig,
+  serializeCsvHeader,
+  serializeCsvRows,
+  serializeJsonStreamChunk,
+  serializeJsonStreamHead,
+  serializeJsonStreamTail,
   serializeRecordsToCsv,
   serializeRecordsToJson,
   type FollowerChunk,
   type FollowerRecord,
   type FollowSelection,
+  type FollowType,
   type PacingMode,
 } from "@fb-extractor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { ClockCounterClockwise, Play, Rows } from "@phosphor-icons/react";
+import { ClockCounterClockwise, Play, Rows, Warning } from "@phosphor-icons/react";
 import type { ExtensionMessage, PersistedRunState } from "../shared/messages";
 import { createInitialRunState } from "../shared/run-state";
 import {
   deleteRunAndChunks,
-  listChunksForRun,
+  drainPendingBatches,
+  getChunkById,
   listRunSummaries,
   saveChunkForRun,
+  streamChunksForRun,
+  toChunkMeta,
   upsertRunSummary,
+  type StoredChunkMeta,
   type StoredChunkRecord,
   type StoredRunSummary,
 } from "./db/chunk-store";
@@ -31,7 +41,7 @@ import { UrlInputPanel } from "./components/UrlInputPanel";
 
 type ActiveTab = "extract" | "chunks" | "runs";
 
-const PENDING_BATCHES_KEY = "fb_ext_pending_batches";
+const LEGACY_PENDING_BATCHES_KEY = "fb_ext_pending_batches";
 
 function BrandLedgerMark() {
   return (
@@ -52,25 +62,56 @@ function BrandLedgerMark() {
   );
 }
 
-function triggerBrowserDownload(filename: string, content: string, mimeType: string): void {
-  const blob = new Blob([content], { type: `${mimeType};charset=utf-8` });
+function triggerBrowserBlobDownload(filename: string, blob: Blob): void {
   const blobUrl = URL.createObjectURL(blob);
 
   if (typeof chrome !== "undefined" && chrome.downloads?.download) {
+    let trackedId: number | undefined;
+    let revoked = false;
+    const cleanup = () => {
+      if (revoked) return;
+      revoked = true;
+      URL.revokeObjectURL(blobUrl);
+    };
+
+    const fallbackTimer = setTimeout(cleanup, 10 * 60_000);
+    const hasChangedApi = Boolean(chrome.downloads.onChanged?.addListener);
+    const handleChanged = (delta: chrome.downloads.DownloadDelta) => {
+      if (trackedId === undefined || delta.id !== trackedId) return;
+      if (delta.state?.current === "complete" || delta.state?.current === "interrupted") {
+        clearTimeout(fallbackTimer);
+        chrome.downloads.onChanged.removeListener(handleChanged);
+        cleanup();
+      }
+    };
+
+    if (hasChangedApi) {
+      chrome.downloads.onChanged.addListener(handleChanged);
+    }
+
     void chrome.downloads
       .download({
         url: blobUrl,
         filename,
         saveAs: false,
       })
+      .then((downloadId) => {
+        trackedId = downloadId;
+        if (!hasChangedApi) {
+          clearTimeout(fallbackTimer);
+          setTimeout(cleanup, 60_000);
+        }
+      })
       .catch(() => {
+        if (hasChangedApi) {
+          chrome.downloads.onChanged.removeListener(handleChanged);
+        }
+        clearTimeout(fallbackTimer);
         const a = document.createElement("a");
         a.href = blobUrl;
         a.download = filename;
         a.click();
-      })
-      .finally(() => {
-        setTimeout(() => URL.revokeObjectURL(blobUrl), 60_000);
+        setTimeout(cleanup, 60_000);
       });
     return;
   }
@@ -93,16 +134,23 @@ export function App() {
 
   const [runState, setRunState] = useState<PersistedRunState>(() => createInitialRunState());
   const [viewedRunId, setViewedRunId] = useState<string | null>(null);
-  const [chunks, setChunks] = useState<StoredChunkRecord[]>([]);
+  const [chunkMetas, setChunkMetas] = useState<StoredChunkMeta[]>([]);
   const [runs, setRuns] = useState<StoredRunSummary[]>([]);
   const [previewChunk, setPreviewChunk] = useState<StoredChunkRecord | null>(null);
   const [totalExtracted, setTotalExtracted] = useState(0);
   const [bufferedCount, setBufferedCount] = useState(0);
+  const [isExportingMerged, setIsExportingMerged] = useState<"csv" | "json" | null>(null);
+  const [storageError, setStorageError] = useState<string | null>(null);
 
   const chunkManagerRef = useRef<ChunkManager | null>(null);
   const activeRunIdRef = useRef<string | null>(null);
+  const viewedRunIdRef = useRef<string | null>(null);
   const runMetaRef = useRef<StoredRunSummary | null>(null);
   const ingestQueueRef = useRef<Promise<void>>(Promise.resolve());
+
+  useEffect(() => {
+    viewedRunIdRef.current = viewedRunId;
+  }, [viewedRunId]);
 
   const parsed = useMemo(
     () => expandBulkInputs(rawInput, followSelection),
@@ -140,13 +188,11 @@ export function App() {
   );
 
   const attachChunkManager = useCallback(
-    async (
+    (
       runId: string,
       opts: {
         chunkSize: number;
         resultsLimit: number;
-        seedKeys?: string[];
-        initialChunkIndex?: number;
         sourceUrl: string;
       }
     ) => {
@@ -154,19 +200,20 @@ export function App() {
       const manager = new ChunkManager({
         chunkSize: opts.chunkSize,
         resultsLimit: opts.resultsLimit,
-        seedKeys: opts.seedKeys,
-        initialChunkIndex: opts.initialChunkIndex,
         onChunkReady: async (chunk: FollowerChunk) => {
           const saved = await saveChunkForRun(runId, chunk, opts.sourceUrl);
-          setChunks((prev) => {
-            const exists = prev.some((c) => c.id === saved.id);
-            return exists ? prev.map((c) => (c.id === saved.id ? saved : c)) : [...prev, saved];
-          });
+          const meta = toChunkMeta(saved);
+          if (viewedRunIdRef.current === runId || viewedRunIdRef.current === null) {
+            setChunkMetas((prev) => {
+              const exists = prev.some((c) => c.id === meta.id);
+              return exists ? prev.map((c) => (c.id === meta.id ? meta : c)) : [...prev, meta];
+            });
+          }
           await syncRunSummaryCounts();
         },
       });
       chunkManagerRef.current = manager;
-      setTotalExtracted(opts.seedKeys ? Math.floor(opts.seedKeys.length / 2) : 0);
+      setTotalExtracted(0);
       setBufferedCount(0);
       return manager;
     },
@@ -174,13 +221,18 @@ export function App() {
   );
 
   const flushActiveBuffer = useCallback(async () => {
+    await ingestQueueRef.current;
     const manager = chunkManagerRef.current;
     if (!manager) return;
-    await manager.flush();
-    const stats = manager.getStats();
-    setTotalExtracted(stats.totalAccepted);
-    setBufferedCount(stats.bufferedCount);
-    await syncRunSummaryCounts();
+    try {
+      await manager.flush();
+      const stats = manager.getStats();
+      setTotalExtracted(stats.totalAccepted);
+      setBufferedCount(stats.bufferedCount);
+      await syncRunSummaryCounts();
+    } catch (err) {
+      setStorageError(err instanceof Error ? err.message : "Failed to flush buffer to IndexedDB.");
+    }
   }, [syncRunSummaryCounts]);
 
   const ingestRecords = useCallback(
@@ -190,19 +242,25 @@ export function App() {
         const manager = chunkManagerRef.current;
         if (!manager) return;
 
-        const res = await manager.addBatch(records);
-        const stats = manager.getStats();
-        setTotalExtracted(stats.totalAccepted);
-        setBufferedCount(stats.bufferedCount);
+        try {
+          const res = await manager.addBatch(records);
+          const stats = manager.getStats();
+          setTotalExtracted(stats.totalAccepted);
+          setBufferedCount(stats.bufferedCount);
 
-        if (res.limitReached) {
-          await manager.flush();
-          const postFlush = manager.getStats();
-          setBufferedCount(postFlush.bufferedCount);
-          await syncRunSummaryCounts({ status: "completed" });
-          if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
-            void chrome.runtime.sendMessage({ type: "STOP_RUN" } satisfies ExtensionMessage);
+          if (res.limitReached) {
+            await manager.flush();
+            const postFlush = manager.getStats();
+            setBufferedCount(postFlush.bufferedCount);
+            await syncRunSummaryCounts({ status: "completed" });
+            if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+              void chrome.runtime.sendMessage({ type: "STOP_RUN" } satisfies ExtensionMessage);
+            }
           }
+        } catch (err) {
+          setStorageError(
+            err instanceof Error ? err.message : "IndexedDB write failed while saving records."
+          );
         }
       });
       return ingestQueueRef.current;
@@ -226,15 +284,24 @@ export function App() {
       setRunState(persisted);
 
       if (persisted.runId) {
+        viewedRunIdRef.current = persisted.runId;
         setViewedRunId(persisted.runId);
-        const storedChunks = await listChunksForRun(persisted.runId);
-        if (cancelled) return;
-        setChunks(storedChunks);
 
-        const seedKeys = storedChunks.flatMap((c) =>
-          c.records.flatMap((r) => [r.profileId, r.url])
-        );
-        const maxIdx = storedChunks.reduce((m, c) => Math.max(m, c.chunkIndex), 0);
+        const manager = attachChunkManager(persisted.runId, {
+          chunkSize: persisted.chunkSize,
+          resultsLimit: persisted.resultsLimit,
+          sourceUrl: persisted.targets[0]?.targetUrl ?? "",
+        });
+
+        const metas: StoredChunkMeta[] = [];
+        await streamChunksForRun(persisted.runId, (chunk) => {
+          metas.push(toChunkMeta(chunk));
+          manager.seedChunkFromDb(chunk.records, chunk.chunkIndex);
+        });
+        if (cancelled) return;
+        setChunkMetas(metas);
+
+        const seededStats = manager.getStats();
         const savedRun: StoredRunSummary = {
           runId: persisted.runId,
           createdAt: persisted.startedAt ?? persisted.updatedAt,
@@ -244,37 +311,51 @@ export function App() {
           targets: persisted.targets,
           chunkSize: persisted.chunkSize,
           resultsLimit: persisted.resultsLimit,
-          totalRecords: storedChunks.reduce((s, c) => s + c.records.length, 0),
-          totalChunks: storedChunks.length,
+          totalRecords: seededStats.totalAccepted,
+          totalChunks: seededStats.chunksEmitted,
           blockReason: persisted.blockReason,
           blockDetail: persisted.blockDetail,
         };
         runMetaRef.current = savedRun;
+        setTotalExtracted(seededStats.totalAccepted);
 
-        const manager = await attachChunkManager(persisted.runId, {
-          chunkSize: persisted.chunkSize,
-          resultsLimit: persisted.resultsLimit,
-          seedKeys,
-          initialChunkIndex: maxIdx + 1,
-          sourceUrl: persisted.targets[0]?.targetUrl ?? "",
+        let drainedLimitReached = false;
+        await drainPendingBatches(persisted.runId, async (batch) => {
+          const res = await manager.addBatch(batch);
+          if (res.limitReached) drainedLimitReached = true;
         });
-        setTotalExtracted(savedRun.totalRecords);
 
-        const pendingRes = await chrome.storage.local.get(PENDING_BATCHES_KEY);
-        const pending = pendingRes[PENDING_BATCHES_KEY] as
+        // Also drain any legacy chrome.storage.local pending batches cleanly
+        const pendingRes = await chrome.storage.local.get(LEGACY_PENDING_BATCHES_KEY);
+        const legacyPending = pendingRes[LEGACY_PENDING_BATCHES_KEY] as
           | Array<{ runId: string; records: FollowerRecord[] }>
           | undefined;
-        if (Array.isArray(pending) && pending.length > 0) {
-          await chrome.storage.local.remove(PENDING_BATCHES_KEY);
-          for (const item of pending) {
+        if (Array.isArray(legacyPending) && legacyPending.length > 0) {
+          await chrome.storage.local.remove(LEGACY_PENDING_BATCHES_KEY);
+          for (const item of legacyPending) {
             if (item.runId === persisted.runId) {
-              await manager.addBatch(item.records);
+              const res = await manager.addBatch(item.records);
+              if (res.limitReached) drainedLimitReached = true;
             }
           }
-          const stats = manager.getStats();
-          setTotalExtracted(savedRun.totalRecords + stats.totalAccepted);
-          setBufferedCount(stats.bufferedCount);
         }
+
+        if (drainedLimitReached) {
+          await manager.flush();
+          await syncRunSummaryCounts({ status: "completed" });
+          void chrome.runtime.sendMessage({ type: "STOP_RUN" } satisfies ExtensionMessage);
+        } else if (
+          persisted.status === "paused" ||
+          persisted.status === "blocked" ||
+          persisted.status === "completed"
+        ) {
+          await manager.flush();
+          await syncRunSummaryCounts();
+        }
+
+        const postDrain = manager.getStats();
+        setTotalExtracted(postDrain.totalAccepted);
+        setBufferedCount(postDrain.bufferedCount);
       }
     }
 
@@ -282,7 +363,7 @@ export function App() {
     return () => {
       cancelled = true;
     };
-  }, [attachChunkManager, refreshHistory]);
+  }, [attachChunkManager, refreshHistory, syncRunSummaryCounts]);
 
   useEffect(() => {
     if (typeof chrome === "undefined" || !chrome.runtime?.onMessage) return;
@@ -299,13 +380,19 @@ export function App() {
           next.status === "completed" ||
           next.status === "failed"
         ) {
-          void flushActiveBuffer().then(() =>
-            syncRunSummaryCounts({
+          void (async () => {
+            if (next.runId && (next.offPanelQueuedCount ?? 0) > 0 && chunkManagerRef.current) {
+              await drainPendingBatches(next.runId, async (batch) => {
+                await ingestRecords(next.runId!, batch);
+              });
+            }
+            await flushActiveBuffer();
+            await syncRunSummaryCounts({
               status: next.status,
               blockReason: next.blockReason,
               blockDetail: next.blockDetail,
-            })
-          );
+            });
+          })();
         }
       }
     };
@@ -344,13 +431,15 @@ export function App() {
       blockDetail: null,
     };
 
+    setStorageError(null);
     runMetaRef.current = summary;
+    viewedRunIdRef.current = runId;
     setViewedRunId(runId);
-    setChunks([]);
+    setChunkMetas([]);
     await upsertRunSummary(summary);
     await refreshHistory();
 
-    await attachChunkManager(runId, {
+    attachChunkManager(runId, {
       chunkSize,
       resultsLimit,
       sourceUrl: parsed.valid[0]?.targetUrl ?? "",
@@ -371,7 +460,7 @@ export function App() {
           restEveryRecords: pacing.restEveryRecords,
           restDurationMs: pacing.restDurationMs,
           interTargetDelayMs: pacing.interTargetDelayMs,
-          maxIdleScrolls: 8,
+          maxIdleScrolls: pacing.mode === "gentle" ? 10 : 8,
         },
       } satisfies ExtensionMessage);
     }
@@ -383,7 +472,16 @@ export function App() {
     }
   };
 
-  const handleDownloadChunkJson = (chunk: StoredChunkRecord) => {
+  const handlePreviewChunk = async (meta: StoredChunkMeta) => {
+    const full = await getChunkById(meta.id);
+    if (full) {
+      setPreviewChunk(full);
+    }
+  };
+
+  const handleDownloadChunkJson = async (meta: StoredChunkMeta) => {
+    const chunk = await getChunkById(meta.id);
+    if (!chunk) return;
     const json = serializeRecordsToJson(
       chunk.records,
       {
@@ -396,57 +494,107 @@ export function App() {
       },
       { flat: flatJson }
     );
-    triggerBrowserDownload(
+    triggerBrowserBlobDownload(
       `fb_chunk_${String(chunk.chunkIndex).padStart(3, "0")}.json`,
-      json,
-      "application/json"
+      new Blob([json], { type: "application/json;charset=utf-8" })
     );
   };
 
-  const handleDownloadChunkCsv = (chunk: StoredChunkRecord) => {
+  const handleDownloadChunkCsv = async (meta: StoredChunkMeta) => {
+    const chunk = await getChunkById(meta.id);
+    if (!chunk) return;
     const csv = serializeRecordsToCsv(chunk.records);
-    triggerBrowserDownload(
+    triggerBrowserBlobDownload(
       `fb_chunk_${String(chunk.chunkIndex).padStart(3, "0")}.csv`,
-      csv,
-      "text/csv"
+      new Blob([csv], { type: "text/csv;charset=utf-8" })
     );
   };
 
-  const handleDownloadMergedJson = () => {
-    const allRecords = chunks.flatMap((c) => c.records);
-    const json = serializeRecordsToJson(
-      allRecords,
-      {
-        runId: viewedRunId ?? "run",
-        source: chunks[0]?.sourceUrl ?? "",
-        followType: allRecords[0]?.followType ?? "followers",
-        chunkIndex: 0,
-        itemCount: allRecords.length,
-        extractedAt: new Date().toISOString(),
-      },
-      { flat: flatJson }
-    );
-    triggerBrowserDownload(`fb_followers_merged_${allRecords.length}.json`, json, "application/json");
+  const handleDownloadMergedJson = async () => {
+    const targetRunId = viewedRunId;
+    if (!targetRunId || isExportingMerged) return;
+    setIsExportingMerged("json");
+    try {
+      if (targetRunId === activeRunIdRef.current && bufferedCount > 0) {
+        await flushActiveBuffer();
+      }
+      const bodyParts: BlobPart[] = [];
+      let totalItems = 0;
+      let firstSource = "";
+      let firstFollowType: FollowType = "followers";
+
+      await streamChunksForRun(targetRunId, (chunk) => {
+        if (!firstSource) firstSource = chunk.sourceUrl;
+        if (chunk.records[0]?.followType) firstFollowType = chunk.records[0].followType;
+        const part = serializeJsonStreamChunk(chunk.records, totalItems > 0, { flat: flatJson });
+        if (part) bodyParts.push(part);
+        totalItems += chunk.records.length;
+      });
+
+      const head = serializeJsonStreamHead(
+        {
+          runId: targetRunId,
+          source: firstSource,
+          followType: firstFollowType,
+          chunkIndex: 0,
+          itemCount: totalItems,
+          extractedAt: new Date().toISOString(),
+        },
+        { flat: flatJson }
+      );
+      const tail = serializeJsonStreamTail({ flat: flatJson });
+      const blob = new Blob([head, ...bodyParts, tail], {
+        type: "application/json;charset=utf-8",
+      });
+      triggerBrowserBlobDownload(`fb_followers_merged_${totalItems}.json`, blob);
+    } catch (err) {
+      setStorageError(err instanceof Error ? err.message : "Failed to build merged JSON export.");
+    } finally {
+      setIsExportingMerged(null);
+    }
   };
 
-  const handleDownloadMergedCsv = () => {
-    const allRecords = chunks.flatMap((c) => c.records);
-    const csv = serializeRecordsToCsv(allRecords);
-    triggerBrowserDownload(`fb_followers_merged_${allRecords.length}.csv`, csv, "text/csv");
+  const handleDownloadMergedCsv = async () => {
+    const targetRunId = viewedRunId;
+    if (!targetRunId || isExportingMerged) return;
+    setIsExportingMerged("csv");
+    try {
+      if (targetRunId === activeRunIdRef.current && bufferedCount > 0) {
+        await flushActiveBuffer();
+      }
+      const parts: BlobPart[] = [serializeCsvHeader()];
+      let totalItems = 0;
+      await streamChunksForRun(targetRunId, (chunk) => {
+        const rows = serializeCsvRows(chunk.records);
+        if (rows) parts.push(rows);
+        totalItems += chunk.records.length;
+      });
+      const blob = new Blob(parts, { type: "text/csv;charset=utf-8" });
+      triggerBrowserBlobDownload(`fb_followers_merged_${totalItems}.csv`, blob);
+    } catch (err) {
+      setStorageError(err instanceof Error ? err.message : "Failed to build merged CSV export.");
+    } finally {
+      setIsExportingMerged(null);
+    }
   };
 
   const handleSelectHistoricalRun = async (run: StoredRunSummary) => {
+    viewedRunIdRef.current = run.runId;
     setViewedRunId(run.runId);
-    const loaded = await listChunksForRun(run.runId);
-    setChunks(loaded);
+    const metas: StoredChunkMeta[] = [];
+    await streamChunksForRun(run.runId, (chunk) => {
+      metas.push(toChunkMeta(chunk));
+    });
+    setChunkMetas(metas);
     setActiveTab("chunks");
   };
 
   const handleDeleteHistoricalRun = async (runId: string) => {
     await deleteRunAndChunks(runId);
     if (viewedRunId === runId) {
+      viewedRunIdRef.current = null;
       setViewedRunId(null);
-      setChunks([]);
+      setChunkMetas([]);
     }
     await refreshHistory();
   };
@@ -469,9 +617,9 @@ export function App() {
             </div>
           </div>
 
-          {chunks.length > 0 && (
+          {chunkMetas.length > 0 && (
             <span className="rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#161614] tabular-nums">
-              {chunks.length} {chunks.length === 1 ? "chunk" : "chunks"}
+              {chunkMetas.length} {chunkMetas.length === 1 ? "chunk" : "chunks"}
             </span>
           )}
         </div>
@@ -480,7 +628,7 @@ export function App() {
           {(
             [
               { id: "extract", label: "Extract", Icon: Play },
-              { id: "chunks", label: `Chunks (${chunks.length})`, Icon: Rows },
+              { id: "chunks", label: `Chunks (${chunkMetas.length})`, Icon: Rows },
               { id: "runs", label: `History (${runs.length})`, Icon: ClockCounterClockwise },
             ] as const
           ).map(({ id, label, Icon }) => {
@@ -505,6 +653,16 @@ export function App() {
       </header>
 
       <main className="flex flex-1 flex-col gap-3 p-3.5">
+        {storageError && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-md border border-[#F5C6C7] bg-[#FDEBEC] px-3 py-2 text-xs text-[#992B29]"
+          >
+            <Warning weight="bold" className="mt-0.5 size-4 shrink-0" />
+            <span>{storageError}</span>
+          </div>
+        )}
+
         {activeTab === "extract" && (
           <>
             {runState.status === "blocked" && runState.blockReason && (
@@ -520,7 +678,7 @@ export function App() {
                 runState={runState}
                 totalExtracted={totalExtracted}
                 bufferedCount={bufferedCount}
-                chunksReady={chunks.length}
+                chunksReady={chunkMetas.length}
                 onPause={() => sendControl("PAUSE_RUN")}
                 onResume={() => sendControl("RESUME_RUN")}
                 onStop={() => sendControl("STOP_RUN")}
@@ -552,13 +710,14 @@ export function App() {
 
         {activeTab === "chunks" && (
           <ChunkStreamPanel
-            chunks={chunks}
-            bufferedCount={bufferedCount}
-            onDownloadChunkJson={handleDownloadChunkJson}
-            onDownloadChunkCsv={handleDownloadChunkCsv}
-            onPreviewChunk={setPreviewChunk}
-            onDownloadMergedJson={handleDownloadMergedJson}
-            onDownloadMergedCsv={handleDownloadMergedCsv}
+            chunks={chunkMetas}
+            bufferedCount={viewedRunId === activeRunIdRef.current ? bufferedCount : 0}
+            isExportingMerged={isExportingMerged}
+            onDownloadChunkJson={(chunk) => void handleDownloadChunkJson(chunk)}
+            onDownloadChunkCsv={(chunk) => void handleDownloadChunkCsv(chunk)}
+            onPreviewChunk={(chunk) => void handlePreviewChunk(chunk)}
+            onDownloadMergedJson={() => void handleDownloadMergedJson()}
+            onDownloadMergedCsv={() => void handleDownloadMergedCsv()}
             onFlushBuffer={() => void flushActiveBuffer()}
           />
         )}

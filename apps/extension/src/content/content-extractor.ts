@@ -17,6 +17,7 @@ declare global {
 }
 
 const HOOK_SOURCE = "fb-ext-main-hook";
+const IPC_BATCH_SIZE = 150;
 const ACTION_BUTTON_LABELS = new Set([
   "follow",
   "following",
@@ -40,6 +41,7 @@ interface ActiveScanSession {
   lastRestAt: number;
   stopped: boolean;
   seenUrls: Set<string>;
+  scannedAnchors: WeakSet<HTMLAnchorElement>;
 }
 
 // Clean up any stale listener/session from a previous extension reload
@@ -125,7 +127,7 @@ function findCardContainerForAnchor(anchor: HTMLAnchorElement): Element | null {
   return best;
 }
 
-function scanDomCandidates(): RawDomCandidate[] {
+function scanDomCandidates(session: ActiveScanSession): RawDomCandidate[] {
   const main = document.querySelector('[role="main"]') ?? document.body;
   if (!main) return [];
 
@@ -135,15 +137,23 @@ function scanDomCandidates(): RawDomCandidate[] {
   const visitedKeys = new Set<string>();
 
   for (const anchor of anchors) {
-    const href = anchor.href;
-    const title = (anchor.textContent ?? anchor.getAttribute("aria-label") ?? "").trim();
-    if (!href || !title || title.length < 2) continue;
+    if (session.scannedAnchors.has(anchor)) continue;
 
-    const card = findCardContainerForAnchor(anchor);
-    if (!card || visitedCards.has(card)) continue;
+    const href = anchor.href;
+    if (!href) continue;
 
     const key = profilePathKey(href);
-    if (visitedKeys.has(key)) continue;
+    if (session.seenUrls.has(key) || visitedKeys.has(key)) {
+      session.scannedAnchors.add(anchor);
+      continue;
+    }
+
+    const title = (anchor.textContent ?? anchor.getAttribute("aria-label") ?? "").trim();
+    if (!title || title.length < 2) continue;
+
+    session.scannedAnchors.add(anchor);
+    const card = findCardContainerForAnchor(anchor);
+    if (!card || visitedCards.has(card)) continue;
 
     visitedCards.add(card);
     visitedKeys.add(key);
@@ -195,33 +205,53 @@ function scanDomCandidates(): RawDomCandidate[] {
 function emitUniqueRecords(session: ActiveScanSession, records: FollowerRecord[]): number {
   const fresh: FollowerRecord[] = [];
   for (const record of records) {
-    const key = record.profileId || record.url;
-    if (session.seenUrls.has(key)) continue;
-    session.seenUrls.add(key);
+    const idKey = record.profileId ? `id:${record.profileId}` : "";
+    const pathKey = record.url ? profilePathKey(record.url) : "";
+    if ((idKey && session.seenUrls.has(idKey)) || (pathKey && session.seenUrls.has(pathKey))) {
+      continue;
+    }
+    if (idKey) session.seenUrls.add(idKey);
+    if (pathKey) session.seenUrls.add(pathKey);
     fresh.push(record);
   }
 
   if (fresh.length > 0) {
     session.totalEmitted += fresh.length;
-    void chrome.runtime.sendMessage({
-      type: "EXTRACTED_BATCH",
-      payload: {
-        runId: session.runId,
-        targetUrl: session.target.targetUrl,
-        sourceInput: session.target.sourceInput,
-        followType: session.target.followType,
-        records: fresh,
-      },
-    } satisfies ExtensionMessage);
+    for (let i = 0; i < fresh.length; i += IPC_BATCH_SIZE) {
+      const slice = fresh.slice(i, i + IPC_BATCH_SIZE);
+      void chrome.runtime.sendMessage({
+        type: "EXTRACTED_BATCH",
+        payload: {
+          runId: session.runId,
+          targetUrl: session.target.targetUrl,
+          sourceInput: session.target.sourceInput,
+          followType: session.target.followType,
+          records: slice,
+        },
+      } satisfies ExtensionMessage);
+    }
   }
   return fresh.length;
+}
+
+function sampleGateText(): string {
+  const main = document.querySelector('[role="main"]');
+  const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
+  if (!main || main.childElementCount < 300) {
+    return (document.body?.innerText ?? dialogText).slice(0, 3000);
+  }
+  const children = Array.from(main.children);
+  const edgeText = [...children.slice(0, 5), ...children.slice(-5)]
+    .map((el) => el.textContent ?? "")
+    .join(" ");
+  return `${dialogText} ${edgeText}`.slice(0, 3000);
 }
 
 function checkGate(session: ActiveScanSession): boolean {
   const hasLoginForm = Boolean(
     document.querySelector('form[action*="login"], input[name="pass"], [name="login"]')
   );
-  const bodyTextSnippet = (document.body?.innerText ?? "").slice(0, 2500);
+  const bodyTextSnippet = sampleGateText();
   const reason = detectAccessGate({
     url: window.location.href,
     hasLoginForm,
@@ -272,7 +302,7 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
   while (!session.stopped && activeSession === session) {
     if (checkGate(session)) return;
 
-    const domRecords = extractRecordsFromDomCandidates(scanDomCandidates(), {
+    const domRecords = extractRecordsFromDomCandidates(scanDomCandidates(session), {
       followType: session.target.followType,
       sourceInput: session.target.sourceInput,
       sourceUrl: session.target.targetUrl,
@@ -372,6 +402,7 @@ const handleRuntimeMessage = (
       lastRestAt: 0,
       stopped: false,
       seenUrls: new Set<string>(),
+      scannedAnchors: new WeakSet<HTMLAnchorElement>(),
     };
     activeSession = session;
     window.postMessage({ source: "fb-ext-content-ready" }, window.location.origin);

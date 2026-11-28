@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vitest";
 import {
   CSV_COLUMNS,
+  serializeCsvHeader,
+  serializeCsvRows,
+  serializeJsonStreamChunk,
+  serializeJsonStreamHead,
+  serializeJsonStreamTail,
   serializeRecordsToCsv,
   serializeRecordsToJson,
 } from "../../packages/core/src/exporter";
@@ -62,5 +67,40 @@ describe("exporter", () => {
 
     expect(withoutBom).toContain('"Maria ""Dev"", Silva 🚀"');
     expect(withoutBom).toContain('"Builder\nLine 2 bio"');
+  });
+
+  it("streams CSV and JSON parts across chunks without single-string concatenation", () => {
+    const secondRecord: FollowerRecord = {
+      ...sampleRecords[0]!,
+      profileId: "10000456",
+      username: "arjun.mehta",
+      title: "Arjun Mehta",
+      url: "https://www.facebook.com/arjun.mehta",
+      bio: null,
+    };
+
+    const streamedCsv =
+      serializeCsvHeader() +
+      serializeCsvRows([sampleRecords[0]!]) +
+      serializeCsvRows([secondRecord]);
+    expect(streamedCsv).toBe(serializeRecordsToCsv([sampleRecords[0]!, secondRecord]));
+
+    const envJson =
+      serializeJsonStreamHead({ ...meta, chunkIndex: 0, itemCount: 2 }) +
+      serializeJsonStreamChunk([sampleRecords[0]!], false) +
+      serializeJsonStreamChunk([secondRecord], true) +
+      serializeJsonStreamTail();
+    const parsedEnv = JSON.parse(envJson);
+    expect(parsedEnv.metadata.itemCount).toBe(2);
+    expect(parsedEnv.data.map((r: FollowerRecord) => r.profileId)).toEqual(["10000123", "10000456"]);
+
+    const flatJson =
+      serializeJsonStreamHead({ ...meta, chunkIndex: 0, itemCount: 2 }, { flat: true }) +
+      serializeJsonStreamChunk([sampleRecords[0]!], false, { flat: true }) +
+      serializeJsonStreamChunk([secondRecord], true, { flat: true }) +
+      serializeJsonStreamTail({ flat: true });
+    const parsedFlat = JSON.parse(flatJson);
+    expect(parsedFlat).toHaveLength(2);
+    expect(parsedFlat[1].username).toBe("arjun.mehta");
   });
 });
