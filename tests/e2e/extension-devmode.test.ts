@@ -141,12 +141,18 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
       const limitVal = await sidePanelPage.getByLabel(/Followers Limit/i).inputValue();
       expect(limitVal).toBe("1000");
 
+      // Use Standard pacing in automated E2E so 1,000 mock followers finish rapidly
+      await sidePanelPage
+        .getByRole("group", { name: /Scroll pacing mode/i })
+        .getByRole("button", { name: /Standard/i })
+        .click();
+
       await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
 
       // Wait until Chunks (2) appears (1,000 followers / 500 chunk size = 2 chunks)
       try {
         await sidePanelPage
-          .getByRole("button", { name: /Chunks \(2\)/i })
+          .getByRole("button", { name: /^Chunks \(2\)$/i })
           .waitFor({ state: "visible", timeout: 25000 });
       } catch (err) {
         const debugInfo = await sidePanelPage.evaluate(async () => ({
@@ -157,7 +163,7 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
         throw err;
       }
 
-      await sidePanelPage.getByRole("button", { name: /Chunks \(2\)/i }).click();
+      await sidePanelPage.getByRole("button", { name: /^Chunks \(2\)$/i }).click();
       await sidePanelPage.getByText("#001").waitFor({ state: "visible" });
       await sidePanelPage.getByText("#002").waitFor({ state: "visible" });
 
@@ -278,19 +284,25 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
         .getByLabel("Profile Links, Usernames, or IDs")
         .fill("https://www.facebook.com/DKShivakumar.official/followers");
 
+      // Use Standard pacing for fast mock test verification
+      await sidePanelPage
+        .getByRole("group", { name: /Scroll pacing mode/i })
+        .getByRole("button", { name: /Standard/i })
+        .click();
+
       // Run #1 on already-open same URL tab
       await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
       await sidePanelPage
-        .getByRole("button", { name: /Chunks \(1\)/i })
+        .getByRole("button", { name: /^Chunks \(1\)$/i })
         .waitFor({ state: "visible", timeout: 35000 });
 
       // Run #2 immediately again on the SAME tab (verifies re-injection cleanup & same-URL path)
       await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
       await sidePanelPage
-        .getByRole("button", { name: /Chunks \(1\)/i })
+        .getByRole("button", { name: /^Chunks \(1\)$/i })
         .waitFor({ state: "visible", timeout: 35000 });
 
-      await sidePanelPage.getByRole("button", { name: /Chunks \(1\)/i }).click();
+      await sidePanelPage.getByRole("button", { name: /^Chunks \(1\)$/i }).click();
       await sidePanelPage.getByRole("button", { name: /Preview/i }).first().click();
       await sidePanelPage.getByText("Ashok Negi", { exact: true }).waitFor({ state: "visible" });
       await sidePanelPage.getByText("13 mutual", { exact: true }).waitFor({ state: "visible" });

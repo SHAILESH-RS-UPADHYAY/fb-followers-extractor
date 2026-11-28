@@ -1,15 +1,19 @@
 import fs from "node:fs";
 import path from "node:path";
-import type { FollowSelection, StartUrlEntry } from "@fb-extractor/core";
+import { getPacingConfig, type FollowSelection, type PacingMode, type StartUrlEntry } from "@fb-extractor/core";
 import { runExtraction } from "./runner";
 
 interface InputFileShape {
   startUrls?: StartUrlEntry[];
   followType?: FollowSelection;
+  pacingMode?: PacingMode;
   resultsLimit?: number;
   chunkSize?: number;
   scrollDelayMinMs?: number;
   scrollDelayMaxMs?: number;
+  restEveryRecords?: number;
+  restDurationMs?: number;
+  interTargetDelayMs?: number;
   maxIdleScrolls?: number;
 }
 
@@ -50,10 +54,18 @@ async function main(): Promise<void> {
   const startUrls = cliUrls.length > 0 ? cliUrls : fileConfig.startUrls ?? [];
   if (startUrls.length === 0) {
     console.error(
-      "Usage: npm run extract -- --url <facebook-url-or-username> [--type followers|following|both] [--chunk-size 500] [--limit 0] [--headless] [--out dir]"
+      "Usage: npm run extract -- --url <facebook-url-or-username> [--type followers|following|both] [--pacing gentle|standard] [--chunk-size 500] [--limit 0] [--headless] [--out dir]"
     );
     process.exit(1);
   }
+
+  const pacingArg = getArg(args, "--pacing");
+  if (pacingArg && pacingArg !== "standard" && pacingArg !== "gentle") {
+    console.error(`Invalid --pacing value "${pacingArg}". Expected "standard" or "gentle".`);
+    process.exit(1);
+  }
+  const pacingMode = (pacingArg as PacingMode | undefined) ?? fileConfig.pacingMode;
+  const pacingDefaults = pacingMode ? getPacingConfig(pacingMode) : null;
 
   const followType = (getArg(args, "--type") as FollowSelection | undefined) ?? fileConfig.followType ?? "followers";
   const chunkSize = Number(getArg(args, "--chunk-size") ?? fileConfig.chunkSize ?? 500);
@@ -79,9 +91,12 @@ async function main(): Promise<void> {
     followType,
     resultsLimit,
     chunkSize,
-    scrollDelayMinMs: fileConfig.scrollDelayMinMs ?? 1200,
-    scrollDelayMaxMs: fileConfig.scrollDelayMaxMs ?? 2500,
-    maxIdleScrolls: fileConfig.maxIdleScrolls ?? 4,
+    scrollDelayMinMs: fileConfig.scrollDelayMinMs ?? pacingDefaults?.scrollDelayMinMs ?? 1200,
+    scrollDelayMaxMs: fileConfig.scrollDelayMaxMs ?? pacingDefaults?.scrollDelayMaxMs ?? 2500,
+    maxIdleScrolls: fileConfig.maxIdleScrolls ?? (pacingMode === "gentle" ? 5 : 4),
+    restEveryRecords: fileConfig.restEveryRecords ?? pacingDefaults?.restEveryRecords ?? 0,
+    restDurationMs: fileConfig.restDurationMs ?? pacingDefaults?.restDurationMs ?? 0,
+    interTargetDelayMs: fileConfig.interTargetDelayMs ?? pacingDefaults?.interTargetDelayMs ?? 0,
     headless,
     userDataDir,
     outputDir,

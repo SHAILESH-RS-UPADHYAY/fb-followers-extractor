@@ -1,8 +1,10 @@
+import { getPacingConfig } from "@fb-extractor/core";
 import type { PersistedRunState } from "./messages";
 
 const STORAGE_KEY = "fb_ext_active_run";
 
 export function createInitialRunState(): PersistedRunState {
+  const gentle = getPacingConfig("gentle");
   return {
     runId: null,
     status: "idle",
@@ -13,8 +15,13 @@ export function createInitialRunState(): PersistedRunState {
     targetIndex: 0,
     chunkSize: 500,
     resultsLimit: 0,
-    scrollDelayMinMs: 1400,
-    scrollDelayMaxMs: 2800,
+    pacingMode: gentle.mode,
+    scrollDelayMinMs: gentle.scrollDelayMinMs,
+    scrollDelayMaxMs: gentle.scrollDelayMaxMs,
+    restEveryRecords: gentle.restEveryRecords,
+    restDurationMs: gentle.restDurationMs,
+    interTargetDelayMs: gentle.interTargetDelayMs,
+    pacingNote: null,
     maxIdleScrolls: 8,
     startedAt: null,
     updatedAt: new Date().toISOString(),
@@ -25,7 +32,7 @@ export function createInitialRunState(): PersistedRunState {
 export async function loadRunState(): Promise<PersistedRunState> {
   const result = await chrome.storage.local.get(STORAGE_KEY);
   const saved = result[STORAGE_KEY] as PersistedRunState | undefined;
-  return saved ?? createInitialRunState();
+  return saved ? { ...createInitialRunState(), ...saved } : createInitialRunState();
 }
 
 export async function saveRunState(state: PersistedRunState): Promise<PersistedRunState> {

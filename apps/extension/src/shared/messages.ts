@@ -3,6 +3,7 @@ import type {
   FollowerRecord,
   FollowType,
   NormalizedTarget,
+  PacingMode,
   RunStatus,
 } from "@fb-extractor/core";
 
@@ -16,8 +17,13 @@ export interface PersistedRunState {
   targetIndex: number;
   chunkSize: number;
   resultsLimit: number;
+  pacingMode: PacingMode;
   scrollDelayMinMs: number;
   scrollDelayMaxMs: number;
+  restEveryRecords: number;
+  restDurationMs: number;
+  interTargetDelayMs: number;
+  pacingNote: string | null;
   maxIdleScrolls: number;
   startedAt: string | null;
   updatedAt: string;
@@ -32,8 +38,12 @@ export type ExtensionMessage =
         targets: NormalizedTarget[];
         chunkSize: number;
         resultsLimit: number;
+        pacingMode: PacingMode;
         scrollDelayMinMs: number;
         scrollDelayMaxMs: number;
+        restEveryRecords: number;
+        restDurationMs: number;
+        interTargetDelayMs: number;
         maxIdleScrolls: number;
       };
     }
@@ -49,6 +59,13 @@ export type ExtensionMessage =
         sourceInput: string;
         followType: FollowType;
         records: FollowerRecord[];
+      };
+    }
+  | {
+      type: "PACING_STATUS";
+      payload: {
+        runId: string;
+        note: string | null;
       };
     }
   | {
@@ -85,6 +102,8 @@ export type ExtensionMessage =
         target: NormalizedTarget;
         scrollDelayMinMs: number;
         scrollDelayMaxMs: number;
+        restEveryRecords: number;
+        restDurationMs: number;
         maxIdleScrolls: number;
       };
     }

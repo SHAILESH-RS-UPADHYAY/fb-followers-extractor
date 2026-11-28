@@ -19,9 +19,9 @@ const GATE_COPY: Record<BlockReason, { title: string; guidance: string }> = {
       "Facebook requested an identity or security check. Complete it manually in the tab, then click Resume.",
   },
   privacy_restricted: {
-    title: "List Hidden or Unavailable",
+    title: "List Unavailable or Soft Cooldown",
     guidance:
-      "This profile's followers or following list is private, empty, or restricted for your account.",
+      "Facebook hid remaining entries, reached this page's follower display cap, or triggered a temporary rate limit. Wait 10–15 min, refresh the tab, and click Resume — captured chunks are saved.",
   },
   rate_limited: {
     title: "Temporary Rate Limit",

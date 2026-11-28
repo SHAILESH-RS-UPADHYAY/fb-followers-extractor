@@ -114,11 +114,16 @@ describe("Extension Side Panel UI Verification", () => {
       await page.getByText("cristiano", { exact: true }).waitFor({ state: "visible" });
       await page.getByText("10000123456", { exact: true }).waitFor({ state: "visible" });
 
+      const pacingGroup = page.getByRole("group", { name: /Scroll pacing mode/i });
+      await pacingGroup.getByRole("button", { name: /Gentle \(Recommended\)/i }).waitFor({ state: "visible" });
+      await pacingGroup.getByRole("button", { name: /Standard/i }).waitFor({ state: "visible" });
+
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );
       expect(hasOverflow).toBe(false);
 
+      await pacingGroup.getByRole("button", { name: /Standard/i }).click();
       await page.getByRole("button", { name: /Extract Followers/i }).click();
       await page.waitForFunction(
         () => Boolean((window as unknown as Record<string, string>).__activeRunId),
@@ -183,8 +188,13 @@ describe("Extension Side Panel UI Verification", () => {
             targetIndex: 0,
             chunkSize: 500,
             resultsLimit: 0,
+            pacingMode: "standard",
             scrollDelayMinMs: 1200,
             scrollDelayMaxMs: 2500,
+            restEveryRecords: 0,
+            restDurationMs: 0,
+            interTargetDelayMs: 0,
+            pacingNote: null,
             maxIdleScrolls: 4,
             startedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
@@ -193,7 +203,7 @@ describe("Extension Side Panel UI Verification", () => {
         });
       });
 
-      await page.getByRole("button", { name: /Chunks \(1\)/i }).click();
+      await page.getByRole("button", { name: /^Chunks \(1\)$/i }).click();
       await page.getByText("#001").waitFor({ state: "visible" });
       await page.getByRole("button", { name: /Preview/i }).click();
       await page.getByText("Ananya Rao").waitFor({ state: "visible" });

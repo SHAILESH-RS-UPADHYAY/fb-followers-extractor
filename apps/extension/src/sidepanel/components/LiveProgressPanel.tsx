@@ -9,6 +9,7 @@ interface LiveProgressPanelProps {
   onPause: () => void;
   onResume: () => void;
   onStop: () => void;
+  onOpenChunks: () => void;
 }
 
 const STATUS_BADGE: Record<PersistedRunState["status"], { label: string; classes: string }> = {
@@ -29,6 +30,7 @@ export function LiveProgressPanel({
   onPause,
   onResume,
   onStop,
+  onOpenChunks,
 }: LiveProgressPanelProps) {
   const badge = STATUS_BADGE[runState.status];
   const activeTarget = runState.targets[runState.targetIndex];
@@ -95,6 +97,11 @@ export function LiveProgressPanel({
             {activeTarget.targetUrl}
           </p>
         )}
+        {runState.pacingNote && (
+          <div className="rounded-md border border-[#E5E4DE] bg-[#F7F6F3] px-2.5 py-1.5 font-mono text-[11px] text-[#575650]">
+            {runState.pacingNote}
+          </div>
+        )}
         {runState.status === "failed" && runState.lastError && (
           <div
             role="alert"
@@ -104,6 +111,16 @@ export function LiveProgressPanel({
           </div>
         )}
       </div>
+
+      {chunksReady > 0 && !isActive && (
+        <button
+          type="button"
+          onClick={onOpenChunks}
+          className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center rounded-md border border-[#D0CEC5] bg-[#F7F6F3] px-3 text-xs font-semibold text-[#161614] hover:bg-[#EFECE6]"
+        >
+          View &amp; Download Chunks ({chunksReady})
+        </button>
+      )}
 
       {(isActive || runState.status === "paused") && (
         <div className="grid grid-cols-2 gap-2">

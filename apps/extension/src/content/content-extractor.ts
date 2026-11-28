@@ -3,6 +3,7 @@ import {
   extractRecordsFromDomCandidates,
   extractRecordsFromGraphqlPayload,
   scrubSensitiveText,
+  shouldTakeBatchRest,
   type FollowerRecord,
   type NormalizedTarget,
   type RawDomCandidate,
@@ -32,7 +33,11 @@ interface ActiveScanSession {
   target: NormalizedTarget;
   scrollDelayMinMs: number;
   scrollDelayMaxMs: number;
+  restEveryRecords: number;
+  restDurationMs: number;
   maxIdleScrolls: number;
+  totalEmitted: number;
+  lastRestAt: number;
   stopped: boolean;
   seenUrls: Set<string>;
 }
@@ -50,6 +55,15 @@ function randomBetween(min: number, max: number): number {
 
 function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function cancellableSleep(ms: number, isCancelled: () => boolean): Promise<void> {
+  const slice = 500;
+  let elapsed = 0;
+  while (elapsed < ms && !isCancelled()) {
+    await sleep(Math.min(slice, ms - elapsed));
+    elapsed += slice;
+  }
 }
 
 function profilePathKey(href: string): string {
@@ -188,6 +202,7 @@ function emitUniqueRecords(session: ActiveScanSession, records: FollowerRecord[]
   }
 
   if (fresh.length > 0) {
+    session.totalEmitted += fresh.length;
     void chrome.runtime.sendMessage({
       type: "EXTRACTED_BATCH",
       payload: {
@@ -267,8 +282,35 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
 
     scrollFacebookContainers();
 
-    await sleep(randomBetween(session.scrollDelayMinMs, session.scrollDelayMaxMs));
+    await cancellableSleep(
+      randomBetween(session.scrollDelayMinMs, session.scrollDelayMaxMs),
+      () => session.stopped || activeSession !== session
+    );
     if (session.stopped || activeSession !== session) return;
+
+    if (
+      session.restDurationMs > 0 &&
+      shouldTakeBatchRest(session.totalEmitted, session.lastRestAt, session.restEveryRecords)
+    ) {
+      session.lastRestAt = session.totalEmitted;
+      const secs = Math.round(session.restDurationMs / 1000);
+      void chrome.runtime.sendMessage({
+        type: "PACING_STATUS",
+        payload: {
+          runId: session.runId,
+          note: `Cooling down ${secs}s after ${session.totalEmitted} profiles to avoid rate limits...`,
+        },
+      } satisfies ExtensionMessage);
+      await cancellableSleep(
+        session.restDurationMs,
+        () => session.stopped || activeSession !== session
+      );
+      if (session.stopped || activeSession !== session) return;
+      void chrome.runtime.sendMessage({
+        type: "PACING_STATUS",
+        payload: { runId: session.runId, note: null },
+      } satisfies ExtensionMessage);
+    }
 
     const isLoadingSpinnerVisible = Boolean(
       document.querySelector('[role="main"] [role="progressbar"], [aria-label*="Loading"]')
@@ -323,7 +365,11 @@ const handleRuntimeMessage = (
       target: message.payload.target,
       scrollDelayMinMs: message.payload.scrollDelayMinMs,
       scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
+      restEveryRecords: message.payload.restEveryRecords,
+      restDurationMs: message.payload.restDurationMs,
       maxIdleScrolls: message.payload.maxIdleScrolls,
+      totalEmitted: 0,
+      lastRestAt: 0,
       stopped: false,
       seenUrls: new Set<string>(),
     };

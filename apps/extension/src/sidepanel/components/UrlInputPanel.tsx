@@ -1,4 +1,4 @@
-import type { FollowSelection, NormalizedTarget } from "@fb-extractor/core";
+import type { FollowSelection, NormalizedTarget, PacingMode } from "@fb-extractor/core";
 import { Crosshair, LinkSimple, Play } from "@phosphor-icons/react";
 
 interface UrlInputPanelProps {
@@ -6,6 +6,8 @@ interface UrlInputPanelProps {
   onRawInputChange: (val: string) => void;
   followSelection: FollowSelection;
   onFollowSelectionChange: (val: FollowSelection) => void;
+  pacingMode: PacingMode;
+  onPacingModeChange: (val: PacingMode) => void;
   chunkSize: number;
   onChunkSizeChange: (val: number) => void;
   resultsLimit: number;
@@ -33,12 +35,18 @@ const LIMIT_PRESETS = [
   { label: "5K", value: 5000 },
   { label: "10K", value: 10000 },
 ];
+const PACING_OPTIONS: Array<{ value: PacingMode; label: string; hint: string }> = [
+  { value: "gentle", label: "Gentle (Recommended)", hint: "4–7s · 25s rest/100" },
+  { value: "standard", label: "Standard", hint: "1.4–2.8s · No rest" },
+];
 
 export function UrlInputPanel({
   rawInput,
   onRawInputChange,
   followSelection,
   onFollowSelectionChange,
+  pacingMode,
+  onPacingModeChange,
   chunkSize,
   onChunkSizeChange,
   resultsLimit,
@@ -222,6 +230,37 @@ export function UrlInputPanel({
                   }`}
                 >
                   {preset.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="flex flex-col gap-1.5">
+          <span className="text-xs font-semibold tracking-tight text-[#161614]">
+            Scroll Pacing
+          </span>
+          <div
+            role="group"
+            aria-label="Scroll pacing mode"
+            className="grid grid-cols-2 gap-1.5"
+          >
+            {PACING_OPTIONS.map((opt) => {
+              const active = pacingMode === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  aria-pressed={active}
+                  onClick={() => onPacingModeChange(opt.value)}
+                  className={`flex flex-col items-start rounded-md border px-2.5 py-2 text-left transition-colors ${
+                    active
+                      ? "border-[#18181B] bg-[#F7F6F3] text-[#161614]"
+                      : "border-[#E5E4DE] bg-white text-[#575650] hover:bg-[#FBFBFA]"
+                  }`}
+                >
+                  <span className="text-[11px] font-semibold text-[#161614]">{opt.label}</span>
+                  <span className="font-mono text-[10px] text-[#787770]">{opt.hint}</span>
                 </button>
               );
             })}

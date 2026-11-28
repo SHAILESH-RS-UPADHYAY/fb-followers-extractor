@@ -1,11 +1,13 @@
 import {
   ChunkManager,
   expandBulkInputs,
+  getPacingConfig,
   serializeRecordsToCsv,
   serializeRecordsToJson,
   type FollowerChunk,
   type FollowerRecord,
   type FollowSelection,
+  type PacingMode,
 } from "@fb-extractor/core";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ClockCounterClockwise, Play, Rows } from "@phosphor-icons/react";
@@ -84,6 +86,7 @@ export function App() {
   const [activeTab, setActiveTab] = useState<ActiveTab>("extract");
   const [rawInput, setRawInput] = useState("");
   const [followSelection, setFollowSelection] = useState<FollowSelection>("followers");
+  const [pacingMode, setPacingMode] = useState<PacingMode>("gentle");
   const [chunkSize, setChunkSize] = useState(500);
   const [resultsLimit, setResultsLimit] = useState(0);
   const [flatJson, setFlatJson] = useState(false);
@@ -354,6 +357,7 @@ export function App() {
     });
 
     if (typeof chrome !== "undefined" && chrome.runtime?.sendMessage) {
+      const pacing = getPacingConfig(pacingMode);
       await chrome.runtime.sendMessage({
         type: "START_RUN",
         payload: {
@@ -361,8 +365,12 @@ export function App() {
           targets: parsed.valid,
           chunkSize,
           resultsLimit,
-          scrollDelayMinMs: 1400,
-          scrollDelayMaxMs: 2800,
+          pacingMode: pacing.mode,
+          scrollDelayMinMs: pacing.scrollDelayMinMs,
+          scrollDelayMaxMs: pacing.scrollDelayMaxMs,
+          restEveryRecords: pacing.restEveryRecords,
+          restDurationMs: pacing.restDurationMs,
+          interTargetDelayMs: pacing.interTargetDelayMs,
           maxIdleScrolls: 8,
         },
       } satisfies ExtensionMessage);
@@ -516,6 +524,7 @@ export function App() {
                 onPause={() => sendControl("PAUSE_RUN")}
                 onResume={() => sendControl("RESUME_RUN")}
                 onStop={() => sendControl("STOP_RUN")}
+                onOpenChunks={() => setActiveTab("chunks")}
               />
             )}
 
@@ -524,6 +533,8 @@ export function App() {
               onRawInputChange={setRawInput}
               followSelection={followSelection}
               onFollowSelectionChange={setFollowSelection}
+              pacingMode={pacingMode}
+              onPacingModeChange={setPacingMode}
               chunkSize={chunkSize}
               onChunkSizeChange={setChunkSize}
               resultsLimit={resultsLimit}

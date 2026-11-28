@@ -5,3 +5,4 @@ export * from "./graphql-parser";
 export * from "./dom-parser";
 export * from "./chunk-manager";
 export * from "./exporter";
+export * from "./pacing";

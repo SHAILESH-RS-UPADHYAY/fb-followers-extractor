@@ -2,6 +2,17 @@ export type FollowType = "followers" | "following";
 
 export type FollowSelection = FollowType | "both";
 
+export type PacingMode = "standard" | "gentle";
+
+export interface PacingConfig {
+  mode: PacingMode;
+  scrollDelayMinMs: number;
+  scrollDelayMaxMs: number;
+  restEveryRecords: number;
+  restDurationMs: number;
+  interTargetDelayMs: number;
+}
+
 export type EntityType = "User" | "Page" | "Profile" | "Unknown";
 
 export type RunStatus =

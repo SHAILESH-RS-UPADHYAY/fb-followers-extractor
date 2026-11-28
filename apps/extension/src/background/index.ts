@@ -116,6 +116,8 @@ async function injectAndBeginScan(tabId: number, state: PersistedRunState): Prom
       target,
       scrollDelayMinMs: state.scrollDelayMinMs,
       scrollDelayMaxMs: state.scrollDelayMaxMs,
+      restEveryRecords: state.restEveryRecords,
+      restDurationMs: state.restDurationMs,
       maxIdleScrolls: state.maxIdleScrolls,
     },
   });
@@ -303,8 +305,13 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
         targetIndex: 0,
         chunkSize: message.payload.chunkSize,
         resultsLimit: message.payload.resultsLimit,
+        pacingMode: message.payload.pacingMode,
         scrollDelayMinMs: message.payload.scrollDelayMinMs,
         scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
+        restEveryRecords: message.payload.restEveryRecords,
+        restDurationMs: message.payload.restDurationMs,
+        interTargetDelayMs: message.payload.interTargetDelayMs,
+        pacingNote: null,
         maxIdleScrolls: message.payload.maxIdleScrolls,
         startedAt: new Date().toISOString(),
         activeTabId: prev.activeTabId,
@@ -314,10 +321,20 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
       return;
     }
 
+    if (message.type === "PACING_STATUS") {
+      const state = await loadRunState();
+      if (state.runId === message.payload.runId) {
+        const updated = await saveRunState({ ...state, pacingNote: message.payload.note });
+        await broadcastState(updated);
+      }
+      sendResponse({ ok: true });
+      return;
+    }
+
     if (message.type === "PAUSE_RUN") {
       const state = await loadRunState();
       await stopActiveTabScan(state.activeTabId);
-      const paused = await saveRunState({ ...state, status: "paused" });
+      const paused = await saveRunState({ ...state, status: "paused", pacingNote: null });
       await chrome.alarms.clear(HEARTBEAT_ALARM);
       await broadcastState(paused);
       sendResponse({ ok: true });
@@ -330,6 +347,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
       const completed = await saveRunState({
         ...state,
         status: state.runId ? "completed" : "idle",
+        pacingNote: null,
       });
       await chrome.alarms.clear(HEARTBEAT_ALARM);
       await broadcastState(completed);
@@ -348,7 +366,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
           // Fall back to opening the current target URL in a fresh tab
         }
       }
-      await navigateToTarget(state);
+      await navigateToTarget({ ...state, pacingNote: null });
       sendResponse({ ok: true });
       return;
     }
@@ -363,6 +381,7 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
       const blocked = await saveRunState({
         ...state,
         status: "blocked",
+        pacingNote: null,
         blockReason: message.payload.reason,
         blockDetail: scrubSensitiveText(message.payload.detail),
       });
@@ -380,11 +399,32 @@ chrome.runtime.onMessage.addListener((message: ExtensionMessage, _sender, sendRe
       }
       const nextIndex = state.targetIndex + 1;
       if (nextIndex >= state.targets.length) {
-        const done = await saveRunState({ ...state, status: "completed" });
+        const done = await saveRunState({ ...state, status: "completed", pacingNote: null });
         await chrome.alarms.clear(HEARTBEAT_ALARM);
         await broadcastState(done);
       } else {
-        await navigateToTarget({ ...state, targetIndex: nextIndex });
+        if (state.interTargetDelayMs > 0) {
+          const secs = Math.round(state.interTargetDelayMs / 1000);
+          const cooling = await saveRunState({
+            ...state,
+            pacingNote: `Cooling down ${secs}s before opening next profile...`,
+          });
+          await broadcastState(cooling);
+
+          const stepMs = 500;
+          for (let elapsed = 0; elapsed < state.interTargetDelayMs; elapsed += stepMs) {
+            await new Promise((resolve) => setTimeout(resolve, Math.min(stepMs, state.interTargetDelayMs - elapsed)));
+            const current = await loadRunState();
+            if (current.runId !== state.runId || current.status !== "running") {
+              sendResponse({ ok: true });
+              return;
+            }
+          }
+        }
+        const latest = await loadRunState();
+        if (latest.runId === state.runId && latest.status === "running") {
+          await navigateToTarget({ ...latest, targetIndex: nextIndex, pacingNote: null });
+        }
       }
       sendResponse({ ok: true });
       return;

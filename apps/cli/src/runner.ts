@@ -8,6 +8,7 @@ import {
   extractRecordsFromDomCandidates,
   extractRecordsFromGraphqlPayload,
   scrubSensitiveText,
+  shouldTakeBatchRest,
   type BlockReason,
   type FollowSelection,
   type RawDomCandidate,
@@ -24,6 +25,9 @@ export interface RunnerOptions {
   scrollDelayMinMs: number;
   scrollDelayMaxMs: number;
   maxIdleScrolls: number;
+  restEveryRecords?: number;
+  restDurationMs?: number;
+  interTargetDelayMs?: number;
   headless: boolean;
   userDataDir: string;
   outputDir: string;
@@ -226,8 +230,12 @@ export async function runExtraction(options: RunnerOptions): Promise<RunnerResul
 
     page.on("response", handleResponse);
 
-    for (const target of targets) {
+    for (let targetIndex = 0; targetIndex < targets.length; targetIndex++) {
+      const target = targets[targetIndex]!;
       if (limitReached) break;
+      if (targetIndex > 0 && (options.interTargetDelayMs ?? 0) > 0) {
+        await sleep(options.interTargetDelayMs!);
+      }
       currentTarget = target;
       activeSourceUrl = target.targetUrl;
 
@@ -236,6 +244,7 @@ export async function runExtraction(options: RunnerOptions): Promise<RunnerResul
 
       let idleCycles = 0;
       let lastHeight = await page.evaluate(() => document.documentElement.scrollHeight);
+      let lastRestAt = chunkManager.getStats().totalAccepted;
 
       while (!limitReached) {
         await pendingQueue;
@@ -279,6 +288,16 @@ export async function runExtraction(options: RunnerOptions): Promise<RunnerResul
 
         await sleep(randomBetween(options.scrollDelayMinMs, options.scrollDelayMaxMs));
         await pendingQueue;
+
+        const acceptedSoFar = chunkManager.getStats().totalAccepted;
+        if (
+          !limitReached &&
+          (options.restDurationMs ?? 0) > 0 &&
+          shouldTakeBatchRest(acceptedSoFar, lastRestAt, options.restEveryRecords ?? 0)
+        ) {
+          lastRestAt = acceptedSoFar;
+          await sleep(options.restDurationMs!);
+        }
 
         const currentHeight = await page.evaluate(() => document.documentElement.scrollHeight);
         if (currentHeight <= lastHeight && addRes.added === 0) {
