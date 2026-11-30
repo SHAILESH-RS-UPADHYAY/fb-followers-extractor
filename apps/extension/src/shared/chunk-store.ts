@@ -8,6 +8,13 @@ import type {
   TargetLedgerEntry,
 } from "@fb-extractor/core";
 
+export interface ImportedMetaSourceMeta {
+  sourceLabel: string;
+  authorizingAccount: string;
+  targetUrl: string;
+  collectedAt: string;
+}
+
 export interface StoredRunSummary {
   runId: string;
   createdAt: string;
@@ -24,6 +31,7 @@ export interface StoredRunSummary {
   authorizingAccount?: string;
   targetLedger?: TargetLedgerEntry[];
   importedSourcesCount?: number;
+  importedMetaSources?: ImportedMetaSourceMeta[];
 }
 
 export interface StoredChunkRecord {

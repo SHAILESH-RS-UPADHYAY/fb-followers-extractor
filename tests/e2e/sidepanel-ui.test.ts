@@ -123,6 +123,17 @@ describe("Extension Side Panel UI Verification", () => {
       await presetsGroup.getByRole("button", { name: "1M", exact: true }).waitFor({ state: "visible" });
       await page.locator("#chunk-size-select option[value='5000']").waitFor({ state: "attached" });
 
+      // New batch & provenance controls must be visible and cleanly constrained at 380px
+      const authInput = page.getByLabel(/Authorizing Session/i);
+      await authInput.waitFor({ state: "visible" });
+      await authInput.fill("Main Ops Session");
+
+      const autoSkipToggle = page.getByLabel(/Auto-skip private profiles/i);
+      await autoSkipToggle.waitFor({ state: "visible" });
+      expect(await autoSkipToggle.isChecked()).toBe(true);
+
+      await page.getByRole("button", { name: /Import Meta JSON/i }).waitFor({ state: "visible" });
+
       const hasOverflow = await page.evaluate(
         () => document.documentElement.scrollWidth > document.documentElement.clientWidth
       );
@@ -135,6 +146,92 @@ describe("Extension Side Panel UI Verification", () => {
         undefined,
         { timeout: 5000 }
       );
+
+      // Simulate blocked gate with multiple targets so Skip Target & Continue renders cleanly
+      await page.evaluate(() => {
+        const w = window as unknown as {
+          __activeRunId: string;
+          __mockEmit: (msg: unknown) => void;
+        };
+        w.__mockEmit({
+          type: "RUN_STATE_UPDATED",
+          payload: {
+            runId: w.__activeRunId,
+            status: "blocked",
+            blockReason: "rate_limited",
+            blockDetail: "Soft cooldown triggered",
+            activeTabId: 1,
+            targets: [
+              {
+                kind: "direct",
+                sourceInput: "DKShivakumar.official",
+                targetUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+                slugOrId: "DKShivakumar.official",
+                followType: "followers",
+              },
+              {
+                kind: "direct",
+                sourceInput: "@cristiano",
+                targetUrl: "https://www.facebook.com/cristiano/followers",
+                slugOrId: "cristiano",
+                followType: "followers",
+              },
+            ],
+            targetIndex: 0,
+            chunkSize: 500,
+            resultsLimit: 0,
+            pacingMode: "standard",
+            scrollDelayMinMs: 1200,
+            scrollDelayMaxMs: 2500,
+            restEveryRecords: 0,
+            restDurationMs: 0,
+            interTargetDelayMs: 0,
+            pacingNote: null,
+            maxIdleScrolls: 4,
+            authorizingAccount: "Main Ops Session",
+            autoSkipPrivacy: true,
+            targetLedger: [
+              {
+                targetUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+                sourceInput: "DKShivakumar.official",
+                slugOrId: "DKShivakumar.official",
+                followType: "followers",
+                status: "blocked_rate_limit",
+                reportedTotal: 1600000,
+                extractedUnique: 1,
+                newUniqueContributed: 1,
+                coveragePercent: 0,
+                capNotice: "Facebook displays friends and other Pages only for this Page.",
+                blockReason: "rate_limited",
+                errorMessage: "Soft cooldown triggered",
+                startedAt: new Date().toISOString(),
+                finishedAt: null,
+              },
+              {
+                targetUrl: "https://www.facebook.com/cristiano/followers",
+                sourceInput: "@cristiano",
+                slugOrId: "cristiano",
+                followType: "followers",
+                status: "pending",
+                reportedTotal: null,
+                extractedUnique: 0,
+                newUniqueContributed: 0,
+                coveragePercent: null,
+                capNotice: null,
+                blockReason: null,
+                errorMessage: null,
+                startedAt: null,
+                finishedAt: null,
+              },
+            ],
+            startedAt: new Date().toISOString(),
+            updatedAt: new Date().toISOString(),
+            lastError: null,
+          },
+        });
+      });
+
+      await page.getByRole("button", { name: /Skip Target & Continue/i }).waitFor({ state: "visible" });
 
       // Simulate extracted follower batch arriving from content script & flushing
       await page.evaluate(() => {
@@ -189,7 +286,15 @@ describe("Extension Side Panel UI Verification", () => {
             blockReason: null,
             blockDetail: null,
             activeTabId: 1,
-            targets: [],
+            targets: [
+              {
+                kind: "direct",
+                sourceInput: "DKShivakumar.official",
+                targetUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+                slugOrId: "DKShivakumar.official",
+                followType: "followers",
+              },
+            ],
             targetIndex: 0,
             chunkSize: 500,
             resultsLimit: 0,
@@ -201,6 +306,26 @@ describe("Extension Side Panel UI Verification", () => {
             interTargetDelayMs: 0,
             pacingNote: null,
             maxIdleScrolls: 4,
+            authorizingAccount: "Main Ops Session",
+            autoSkipPrivacy: true,
+            targetLedger: [
+              {
+                targetUrl: "https://www.facebook.com/DKShivakumar.official/followers",
+                sourceInput: "DKShivakumar.official",
+                slugOrId: "DKShivakumar.official",
+                followType: "followers",
+                status: "completed",
+                reportedTotal: 1600000,
+                extractedUnique: 1,
+                newUniqueContributed: 1,
+                coveragePercent: 0,
+                capNotice: "Facebook displays friends and other Pages only for this Page.",
+                blockReason: null,
+                errorMessage: null,
+                startedAt: new Date().toISOString(),
+                finishedAt: new Date().toISOString(),
+              },
+            ],
             startedAt: new Date().toISOString(),
             updatedAt: new Date().toISOString(),
             lastError: null,
@@ -208,11 +333,66 @@ describe("Extension Side Panel UI Verification", () => {
         });
       });
 
+      await page.getByText(/Batch Coverage/i).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Coverage CSV/i }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Coverage MD/i }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Coverage JSON/i }).waitFor({ state: "visible" });
+
+      const hasOverflowAfterCoverage = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(hasOverflowAfterCoverage).toBe(false);
+
       await page.getByRole("button", { name: /^Chunks \(1\)$/i }).click();
       await page.getByText("#001").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Audited CSV/i }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Audited JSON/i }).waitFor({ state: "visible" });
       await page.getByRole("button", { name: /Preview/i }).click();
       await page.getByText("Ananya Rao").waitFor({ state: "visible" });
       await page.getByText("Bengaluru").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Close preview/i }).click();
+
+      // Verify Meta DYI JSON import on Extract tab ingests mojibake-repaired records into Chunks & Coverage
+      await page.getByRole("button", { name: /^Extract$/i }).click();
+      const metaJsonPayload = JSON.stringify({
+        followers_v2: [
+          {
+            title: "Jos\u00c3\u00a9 Silva",
+            string_list_data: [
+              {
+                href: "https://www.facebook.com/jose.silva",
+                value: "jose.silva",
+                timestamp: 1732924800,
+              },
+            ],
+          },
+        ],
+      });
+      await page.getByLabel("Import Meta JSON file").setInputFiles({
+        name: "followers_v2.json",
+        mimeType: "application/json",
+        buffer: Buffer.from(metaJsonPayload, "utf8"),
+      });
+      await page.getByText(/Imported 1 records/i).waitFor({ state: "visible" });
+      await page.getByText("followers_v2.json", { exact: true }).waitFor({ state: "visible" });
+
+      const hasOverflowAfterMeta = await page.evaluate(
+        () => document.documentElement.scrollWidth > document.documentElement.clientWidth
+      );
+      expect(hasOverflowAfterMeta).toBe(false);
+
+      await page.screenshot({
+        path: "C:/Users/DELL/.gemini/antigravity/brain/31fdaec0-33a5-4168-973b-3a22acff69dc/after_task5_380px.png",
+        fullPage: true,
+      });
+
+      // Confirm Meta record with repaired UTF-8 mojibake ("José Silva") persisted into IndexedDB chunk
+      await page.getByRole("button", { name: /^Chunks \(2\)$/i }).click();
+      await page.getByText("#002").waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Preview/i }).nth(1).click();
+      await page.getByText("José Silva", { exact: true }).waitFor({ state: "visible" });
+      await page.getByRole("button", { name: /Close preview/i }).click();
+
       expect(consoleErrors).toEqual([]);
     } finally {
       await browser.close();

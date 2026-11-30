@@ -312,4 +312,166 @@ describe("Chrome Extension Developer Mode E2E (1K+ bulk extraction)", () => {
       await context.close();
     }
   }, 90000);
+
+  it("auto-skips explicit private profile, captures 1.6M header cap notice, and downloads Coverage & Audited CSVs", async () => {
+    const distDir = path.resolve(process.cwd(), "apps/extension/dist");
+    const userDataDir = path.join(tempDir, "chrome-profile-coverage");
+    const downloadsDir = path.join(tempDir, "downloads-coverage");
+    fs.mkdirSync(downloadsDir, { recursive: true });
+
+    const privateHtml = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /></head>
+<body>
+  <main role="main">
+    <h1>Private Profile</h1>
+    <div>Only friends can see PrivateProfile's followers.</div>
+  </main>
+</body></html>`;
+
+    const cappedPageHtml = `<!doctype html>
+<html lang="en"><head><meta charset="utf-8" /></head>
+<body>
+  <main role="main">
+    <h1>Public Capped Page</h1>
+    <div>1.6M followers · 2 following</div>
+    <div role="status">You'll see names and profile pictures displayed for friends and other Pages.</div>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:16px;">
+      <div style="display:flex;gap:12px;">
+        <a href="/ashok.negi.1069"><img src="https://example.com/ashok.jpg" /></a>
+        <div>
+          <a href="/ashok.negi.1069"><span>Ashok Negi</span></a>
+          <div>13 mutual friends</div>
+        </div>
+      </div>
+      <div style="display:flex;gap:12px;">
+        <a href="/ASHARMA143"><img src="https://example.com/amit.jpg" /></a>
+        <div>
+          <a href="/ASHARMA143"><span>Amit Sharma</span></a>
+          <div>2 mutual friends</div>
+        </div>
+      </div>
+    </div>
+  </main>
+</body></html>`;
+
+    const context = await chromium.launchPersistentContext(userDataDir, {
+      channel: "chromium",
+      headless: true,
+      downloadsPath: downloadsDir,
+      args: [
+        `--disable-extensions-except=${distDir}`,
+        `--load-extension=${distDir}`,
+      ],
+    });
+
+    try {
+      await context.route("https://www.facebook.com/**", async (route) => {
+        const url = route.request().url();
+        if (url.includes("/PrivateProfile")) {
+          await route.fulfill({
+            status: 200,
+            contentType: "text/html; charset=utf-8",
+            body: privateHtml,
+          });
+          return;
+        }
+        await route.fulfill({
+          status: 200,
+          contentType: "text/html; charset=utf-8",
+          body: cappedPageHtml,
+        });
+      });
+
+      let [sw] = context.serviceWorkers();
+      if (!sw) sw = await context.waitForEvent("serviceworker", { timeout: 15000 });
+      const extensionId = new URL(sw.url()).hostname;
+
+      const sidePanelPage = await context.newPage();
+      await sidePanelPage.setViewportSize({ width: 380, height: 800 });
+      await sidePanelPage.goto(`chrome-extension://${extensionId}/src/sidepanel/index.html`, {
+        waitUntil: "domcontentloaded",
+      });
+
+      await sidePanelPage
+        .getByLabel("Profile Links, Usernames, or IDs")
+        .fill(
+          "https://www.facebook.com/PrivateProfile/followers\nhttps://www.facebook.com/DKShivakumar.official/followers"
+        );
+      await sidePanelPage.getByLabel(/Authorizing Session/i).fill("Admin Audit Handle");
+      expect(await sidePanelPage.getByLabel(/Auto-skip private profiles/i).isChecked()).toBe(true);
+
+      await sidePanelPage
+        .getByRole("group", { name: /Scroll pacing mode/i })
+        .getByRole("button", { name: /Standard/i })
+        .click();
+
+      await sidePanelPage.getByRole("button", { name: /Extract Followers/i }).click();
+
+      // Wait for Target 1 auto-skip -> cooldown -> Target 2 completion -> Chunks (1)
+      await sidePanelPage
+        .getByRole("button", { name: /^Chunks \(1\)$/i })
+        .waitFor({ state: "visible", timeout: 45000 });
+      await sidePanelPage.getByText("Completed").waitFor({ state: "visible", timeout: 15000 });
+
+      await sidePanelPage.getByText(/Batch Coverage/i).waitFor({ state: "visible" });
+      await sidePanelPage.getByText(/friends and other Pages/i).waitFor({ state: "visible" });
+
+      await sidePanelPage.getByRole("button", { name: /Coverage CSV/i }).click();
+
+      let coverageDownloadId: number | null = null;
+      let coverageCsvPath: string | null = null;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const items = await sidePanelPage.evaluate(async () =>
+          chrome.downloads.search({ orderBy: ["-startTime"] })
+        );
+        const covMatch = items.find(
+          (d) =>
+            (d.mime === "text/csv" || d.filename.endsWith(".csv")) &&
+            d.state === "complete"
+        );
+        if (covMatch?.filename) {
+          coverageDownloadId = covMatch.id;
+          coverageCsvPath = covMatch.filename;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      expect(coverageCsvPath).toBeTruthy();
+      const coverageCsv = fs.readFileSync(coverageCsvPath!, "utf8");
+      expect(coverageCsv).toContain("skipped_privacy");
+      expect(coverageCsv).toContain("1600000");
+      expect(coverageCsv).toContain("friends and other Pages");
+
+      // Also verify 24-column Audited CSV export with Authorizing Session provenance
+      await sidePanelPage.getByRole("button", { name: /^Chunks \(1\)$/i }).click();
+      await sidePanelPage.getByRole("button", { name: /Audited CSV/i }).click();
+
+      let auditedCsvPath: string | null = null;
+      for (let attempt = 0; attempt < 30; attempt++) {
+        const items = await sidePanelPage.evaluate(async () =>
+          chrome.downloads.search({ orderBy: ["-startTime"] })
+        );
+        const audMatch = items.find(
+          (d) =>
+            d.id !== coverageDownloadId &&
+            (d.mime === "text/csv" || d.filename.endsWith(".csv")) &&
+            d.state === "complete"
+        );
+        if (audMatch?.filename) {
+          auditedCsvPath = audMatch.filename;
+          break;
+        }
+        await new Promise((r) => setTimeout(r, 200));
+      }
+
+      expect(auditedCsvPath).toBeTruthy();
+      const auditedCsv = fs.readFileSync(auditedCsvPath!, "utf8");
+      expect(auditedCsv).toContain("authorizingAccount");
+      expect(auditedCsv).toContain("Admin Audit Handle");
+      expect(auditedCsv).toContain("Ashok Negi");
+    } finally {
+      await context.close();
+    }
+  }, 90000);
 });

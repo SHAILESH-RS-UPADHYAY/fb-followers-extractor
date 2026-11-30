@@ -4,21 +4,26 @@ import {
   CaretRight,
   DownloadSimple,
   Eye,
+  FileCode,
   FileCsv,
   FileJs,
   Rows,
 } from "@phosphor-icons/react";
 import type { StoredChunkMeta } from "../db/chunk-store";
 
+export type MergedExportKind = "csv" | "json" | "audited_csv" | "audited_json";
+
 interface ChunkStreamPanelProps {
   chunks: StoredChunkMeta[];
   bufferedCount: number;
-  isExportingMerged?: "csv" | "json" | null;
+  isExportingMerged?: MergedExportKind | null;
   onDownloadChunkJson: (chunk: StoredChunkMeta) => void;
   onDownloadChunkCsv: (chunk: StoredChunkMeta) => void;
   onPreviewChunk: (chunk: StoredChunkMeta) => void;
   onDownloadMergedJson: () => void;
   onDownloadMergedCsv: () => void;
+  onDownloadAuditedJson: () => void;
+  onDownloadAuditedCsv: () => void;
   onFlushBuffer: () => void;
 }
 
@@ -39,6 +44,8 @@ export function ChunkStreamPanel({
   onPreviewChunk,
   onDownloadMergedJson,
   onDownloadMergedCsv,
+  onDownloadAuditedJson,
+  onDownloadAuditedCsv,
   onFlushBuffer,
 }: ChunkStreamPanelProps) {
   const [page, setPage] = useState(0);
@@ -100,6 +107,26 @@ export function ChunkStreamPanel({
             >
               <FileJs weight="bold" className="size-4" />
               {isExportingMerged === "json" ? "Building JSON..." : "All JSON"}
+            </button>
+          </div>
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={isExportingMerged !== null}
+              onClick={onDownloadAuditedCsv}
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-[#F7F6F3] px-3 text-xs font-semibold text-[#161614] hover:bg-[#EFECE6] disabled:cursor-wait disabled:opacity-60"
+            >
+              <FileCsv weight="bold" className="size-4 text-[#2E5E33]" />
+              {isExportingMerged === "audited_csv" ? "Auditing CSV..." : "Audited CSV"}
+            </button>
+            <button
+              type="button"
+              disabled={isExportingMerged !== null}
+              onClick={onDownloadAuditedJson}
+              className="inline-flex min-h-[36px] cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-[#F7F6F3] px-3 text-xs font-semibold text-[#161614] hover:bg-[#EFECE6] disabled:cursor-wait disabled:opacity-60"
+            >
+              <FileCode weight="bold" className="size-4 text-[#575650]" />
+              {isExportingMerged === "audited_json" ? "Auditing JSON..." : "Audited JSON"}
             </button>
           </div>
         </div>

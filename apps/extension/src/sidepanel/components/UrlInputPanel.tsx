@@ -1,5 +1,6 @@
 import type { FollowSelection, NormalizedTarget, PacingMode } from "@fb-extractor/core";
-import { Crosshair, LinkSimple, Play } from "@phosphor-icons/react";
+import { Crosshair, LinkSimple, Play, UploadSimple } from "@phosphor-icons/react";
+import { useRef } from "react";
 
 interface UrlInputPanelProps {
   rawInput: string;
@@ -14,6 +15,12 @@ interface UrlInputPanelProps {
   onResultsLimitChange: (val: number) => void;
   flatJson: boolean;
   onFlatJsonChange: (val: boolean) => void;
+  authorizingAccount: string;
+  onAuthorizingAccountChange: (val: string) => void;
+  autoSkipPrivacy: boolean;
+  onAutoSkipPrivacyChange: (val: boolean) => void;
+  importStatus?: string | null;
+  onImportMetaJson: (file: File) => void;
   parsedValid: NormalizedTarget[];
   parsedInvalid: Array<{ input: string; reason: string }>;
   isBusy: boolean;
@@ -55,12 +62,20 @@ export function UrlInputPanel({
   onResultsLimitChange,
   flatJson,
   onFlatJsonChange,
+  authorizingAccount,
+  onAuthorizingAccountChange,
+  autoSkipPrivacy,
+  onAutoSkipPrivacyChange,
+  importStatus = null,
+  onImportMetaJson,
   parsedValid,
   parsedInvalid,
   isBusy,
   onUseCurrentTab,
   onStartRun,
 }: UrlInputPanelProps) {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
   return (
     <section
       aria-label="Extraction configuration"
@@ -268,9 +283,42 @@ export function UrlInputPanel({
             })}
           </div>
         </div>
+
+        {/* Authorizing Session (Provenance Label) & Auto-skip privacy toggle */}
+        <div className="flex flex-col gap-1.5">
+          <label
+            htmlFor="authorizing-session-input"
+            className="text-xs font-semibold tracking-tight text-[#161614]"
+          >
+            Authorizing Session
+          </label>
+          <input
+            id="authorizing-session-input"
+            aria-label="Authorizing Session"
+            type="text"
+            value={authorizingAccount}
+            onChange={(e) => onAuthorizingAccountChange(e.target.value)}
+            placeholder="e.g. Brand Admin (Main Session)"
+            className="min-h-[36px] w-full rounded-md border border-[#D0CEC5] bg-white px-2.5 text-xs text-[#161614] placeholder:text-[#8E8C84] focus:border-[#18181B] focus:outline-none"
+          />
+          <span className="text-[10px] text-[#787770]">
+            Non-secret provenance label recorded in audited exports &amp; coverage reports.
+          </span>
+        </div>
+
+        <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#575650]">
+          <span className="font-medium text-[#161614]">Auto-skip private profiles</span>
+          <input
+            type="checkbox"
+            aria-label="Auto-skip private profiles"
+            checked={autoSkipPrivacy}
+            onChange={(e) => onAutoSkipPrivacyChange(e.target.checked)}
+            className="size-4 shrink-0 accent-[#18181B]"
+          />
+        </label>
       </div>
 
-      {/* Section 3: Output mode + Primary CTA */}
+      {/* Section 3: Output mode + Primary CTA + Meta DYI Import */}
       <div className="flex flex-col gap-3 bg-[#FBFBFA] p-4">
         <label className="flex cursor-pointer items-center justify-between gap-2 text-xs text-[#575650]">
           <span className="font-medium">Flat JSON array (Apify item format)</span>
@@ -291,6 +339,34 @@ export function UrlInputPanel({
           <Play weight="fill" className="size-3.5" />
           Extract Followers
         </button>
+
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".json,application/json"
+          aria-label="Import Meta JSON file"
+          className="hidden"
+          onChange={(e) => {
+            const file = e.target.files?.[0];
+            e.target.value = "";
+            if (file) onImportMetaJson(file);
+          }}
+        />
+        <button
+          type="button"
+          disabled={isBusy}
+          onClick={() => fileInputRef.current?.click()}
+          className="inline-flex min-h-[36px] w-full cursor-pointer items-center justify-center gap-1.5 rounded-md border border-[#D0CEC5] bg-white px-3 text-xs font-semibold text-[#161614] transition-colors hover:bg-[#F7F6F3] disabled:cursor-not-allowed disabled:opacity-50"
+        >
+          <UploadSimple weight="bold" className="size-3.5 text-[#575650]" />
+          Import Meta JSON
+        </button>
+
+        {importStatus && (
+          <div className="rounded-md border border-[#CBE0C9] bg-[#EDF3EC] px-2.5 py-1.5 text-[11px] font-medium text-[#2E5E33]">
+            {importStatus}
+          </div>
+        )}
       </div>
     </section>
   );
