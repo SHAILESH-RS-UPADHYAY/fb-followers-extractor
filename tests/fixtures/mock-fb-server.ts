@@ -264,6 +264,48 @@ export async function startMockFacebookServer(): Promise<MockServerHandle> {
       return;
     }
 
+    if (reqUrl.pathname === "/PrivateOnly/followers") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        `<!doctype html><html><body><main role="main"><h1>Private Only</h1><div>Only friends can see PrivateOnly's followers.</div></main></body></html>`
+      );
+      return;
+    }
+
+    if (reqUrl.pathname === "/SoftUnavailable/followers") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(
+        `<!doctype html><html><body><main role="main"><h1>Unavailable</h1><div>This page isn't available at the moment.</div></main></body></html>`
+      );
+      return;
+    }
+
+    if (reqUrl.pathname === "/CappedHero/followers") {
+      res.writeHead(200, { "Content-Type": "text/html; charset=utf-8" });
+      res.end(`<!doctype html>
+<html lang="en">
+  <head><meta charset="utf-8" /><title>CappedHero Followers</title></head>
+  <body>
+    <main role="main">
+      <h1>CappedHero</h1>
+      <div>1.6M followers · 10 following</div>
+      <div role="status">You'll see names and profile pictures displayed for friends and other Pages.</div>
+      <div id="list">
+        <div role="listitem">
+          <a href="/ada.lovelace">Ada Lovelace</a>
+          <div>14 mutual friends · Lives in London</div>
+        </div>
+        <div role="listitem">
+          <a href="/nikola.tesla">Nikola Tesla</a>
+          <div>9 mutual friends · Lives in New York · Works at Tesla Electric</div>
+        </div>
+      </div>
+    </main>
+  </body>
+</html>`);
+      return;
+    }
+
     res.writeHead(404);
     res.end("Not found");
   });
