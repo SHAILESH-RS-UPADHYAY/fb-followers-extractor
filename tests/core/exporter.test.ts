@@ -1,6 +1,13 @@
 import { describe, expect, it } from "vitest";
 import {
+  AUDITED_CSV_COLUMNS,
   CSV_COLUMNS,
+  serializeAuditedCsvHeader,
+  serializeAuditedCsvRows,
+  serializeAuditedRecordsToCsv,
+  serializeCanonicalJsonStreamChunk,
+  serializeCanonicalJsonStreamHead,
+  serializeCanonicalJsonStreamTail,
   serializeCsvHeader,
   serializeCsvRows,
   serializeJsonStreamChunk,
@@ -9,7 +16,11 @@ import {
   serializeRecordsToCsv,
   serializeRecordsToJson,
 } from "../../packages/core/src/exporter";
-import type { ChunkMetadata, FollowerRecord } from "../../packages/core/src/types";
+import type {
+  CanonicalAudienceRecord,
+  ChunkMetadata,
+  FollowerRecord,
+} from "../../packages/core/src/types";
 
 const sampleRecords: FollowerRecord[] = [
   {
@@ -102,5 +113,126 @@ describe("exporter", () => {
     const parsedFlat = JSON.parse(flatJson);
     expect(parsedFlat).toHaveLength(2);
     expect(parsedFlat[1].username).toBe("arjun.mehta");
+  });
+
+  it("serializes 24-column audited UTF-8 BOM RFC 4180 CSV and streams canonical JSON cleanly", () => {
+    expect(AUDITED_CSV_COLUMNS).toHaveLength(24);
+    expect(AUDITED_CSV_COLUMNS).toEqual([
+      ...CSV_COLUMNS,
+      "accountStatus",
+      "previousHandles",
+      "firstSeenAt",
+      "lastSeenAt",
+      "missingSince",
+      "authorizingAccount",
+    ]);
+
+    const canonicalRecords: CanonicalAudienceRecord[] = [
+      {
+        ...sampleRecords[0]!,
+        entityKey: "fb:id:10000123",
+        platform: "facebook",
+        previousHandles: ["maria.old", "maria.v1"],
+        accountStatus: "renamed",
+        firstSeenAt: "2026-10-01T00:00:00.000Z",
+        lastSeenAt: "2026-11-27T08:10:00.000Z",
+        missingSince: null,
+        provenance: [
+          {
+            sourceKind: "consented_browser_session",
+            sourceAdapter: "graphql-parser",
+            sourceLabel: "Chrome Extension",
+            authorizingAccount: "acct_primary",
+            targetUrl: "https://www.facebook.com/TestPage/followers",
+            collectedAt: "2026-11-27T08:10:00.000Z",
+          },
+          {
+            sourceKind: "consented_meta_export",
+            sourceAdapter: "meta-dyi-json",
+            sourceLabel: "followers_v2.json",
+            authorizingAccount: "acct_secondary",
+            targetUrl: "https://www.facebook.com/TestPage/followers",
+            collectedAt: "2026-11-28T09:00:00.000Z",
+          },
+          {
+            sourceKind: "consented_browser_session",
+            sourceAdapter: "dom-parser",
+            sourceLabel: "CLI",
+            authorizingAccount: "acct_primary",
+            targetUrl: "https://www.facebook.com/TestPage/followers",
+            collectedAt: "2026-11-29T09:00:00.000Z",
+          },
+        ],
+      },
+      {
+        ...sampleRecords[0]!,
+        profileId: "10000456",
+        username: "arjun.mehta",
+        title: "Arjun Mehta",
+        url: "https://www.facebook.com/arjun.mehta",
+        bio: null,
+        entityKey: "fb:id:10000456",
+        platform: "facebook",
+        previousHandles: [],
+        accountStatus: "missing_or_deleted",
+        firstSeenAt: "2026-10-15T00:00:00.000Z",
+        lastSeenAt: "2026-11-15T00:00:00.000Z",
+        missingSince: "2026-11-29T00:00:00.000Z",
+        provenance: [
+          {
+            sourceKind: "consented_browser_session",
+            sourceAdapter: "graphql-parser",
+            sourceLabel: "CLI",
+            authorizingAccount: "acct_primary",
+            targetUrl: "https://www.facebook.com/TestPage/followers",
+            collectedAt: "2026-11-15T00:00:00.000Z",
+          },
+        ],
+      },
+    ];
+
+    const header = serializeAuditedCsvHeader();
+    expect(header).toBe(`\uFEFF${AUDITED_CSV_COLUMNS.join(",")}\r\n`);
+
+    const streamedAuditedCsv =
+      header +
+      serializeAuditedCsvRows([canonicalRecords[0]!]) +
+      serializeAuditedCsvRows([canonicalRecords[1]!]);
+    const fullAuditedCsv = serializeAuditedRecordsToCsv(canonicalRecords);
+    expect(streamedAuditedCsv).toBe(fullAuditedCsv);
+    expect(fullAuditedCsv.startsWith("\uFEFF")).toBe(true);
+
+    const lines = fullAuditedCsv.slice(1).trimEnd().split("\r\n");
+    expect(lines[0]).toBe(AUDITED_CSV_COLUMNS.join(","));
+    expect(fullAuditedCsv).toContain("renamed,maria.old | maria.v1,2026-10-01T00:00:00.000Z,2026-11-27T08:10:00.000Z,,acct_primary | acct_secondary");
+    expect(fullAuditedCsv).toContain("missing_or_deleted,,2026-10-15T00:00:00.000Z,2026-11-15T00:00:00.000Z,2026-11-29T00:00:00.000Z,acct_primary");
+
+    // Empty rows return ""
+    expect(serializeAuditedCsvRows([])).toBe("");
+    expect(serializeCanonicalJsonStreamChunk([], false)).toBe("");
+
+    // Canonical JSON streaming in envelope mode
+    const canonicalEnvelopeJson =
+      serializeCanonicalJsonStreamHead({ ...meta, chunkIndex: 0, itemCount: 2 }) +
+      serializeCanonicalJsonStreamChunk([canonicalRecords[0]!], false) +
+      serializeCanonicalJsonStreamChunk([canonicalRecords[1]!], true) +
+      serializeCanonicalJsonStreamTail();
+    const parsedEnvelope = JSON.parse(canonicalEnvelopeJson);
+    expect(parsedEnvelope.metadata.itemCount).toBe(2);
+    expect(parsedEnvelope.data).toHaveLength(2);
+    expect(parsedEnvelope.data[0].accountStatus).toBe("renamed");
+    expect(parsedEnvelope.data[0].previousHandles).toEqual(["maria.old", "maria.v1"]);
+    expect(parsedEnvelope.data[1].missingSince).toBe("2026-11-29T00:00:00.000Z");
+
+    // Canonical JSON streaming in flat mode
+    const canonicalFlatJson =
+      serializeCanonicalJsonStreamHead({ ...meta, chunkIndex: 0, itemCount: 2 }, { flat: true }) +
+      serializeCanonicalJsonStreamChunk([canonicalRecords[0]!], false, { flat: true }) +
+      serializeCanonicalJsonStreamChunk([canonicalRecords[1]!], true, { flat: true }) +
+      serializeCanonicalJsonStreamTail({ flat: true });
+    const parsedCanonicalFlat = JSON.parse(canonicalFlatJson);
+    expect(Array.isArray(parsedCanonicalFlat)).toBe(true);
+    expect(parsedCanonicalFlat).toHaveLength(2);
+    expect(parsedCanonicalFlat[0].entityKey).toBe("fb:id:10000123");
   });
 });
