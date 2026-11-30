@@ -1,4 +1,4 @@
-import type { BlockReason, FollowerRecord } from "./types";
+import type { BlockReason, FollowerRecord, FollowType } from "./types";
 import { parseSubtitleDetails, type ParseContext } from "./graphql-parser";
 import { canonicalizeProfileUrl, extractProfileIdFromUrl, extractUsernameFromUrl } from "./url";
 
@@ -141,7 +141,7 @@ export function extractRecordsFromDomCandidates(
  */
 export function detectAccessGate(signals: DomGateSignals): BlockReason | null {
   const urlLower = signals.url.toLowerCase();
-  const bodyLower = signals.bodyTextSnippet.toLowerCase();
+  const bodyLower = normalizeTextForMatching(signals.bodyTextSnippet);
 
   if (
     urlLower.includes("/checkpoint") ||
@@ -170,14 +170,125 @@ export function detectAccessGate(signals: DomGateSignals): BlockReason | null {
     return "rate_limited";
   }
 
-  if (
-    bodyLower.includes("this content isn't available") ||
-    bodyLower.includes("this page isn't available") ||
-    bodyLower.includes("only friends can see") ||
-    bodyLower.includes("no followers to show")
-  ) {
+  if (classifyPrivacySignal(signals) !== null) {
     return "privacy_restricted";
   }
 
+  return null;
+}
+
+type PrivacySignalKind = "explicit_private" | "soft_unavailable";
+
+interface CapNoticeRule {
+  phrase: string;
+  notice: string;
+  privacyKind?: PrivacySignalKind;
+}
+
+const CAP_NOTICE_RULES: readonly CapNoticeRule[] = [
+  {
+    phrase: "friends and other pages",
+    notice: "Facebook displays friends and other Pages only for this Page.",
+  },
+  {
+    phrase: "only friends can see",
+    notice: "Only friends can see this profile's follower or following list.",
+    privacyKind: "explicit_private",
+  },
+  {
+    phrase: "no followers to show",
+    notice: "Facebook reported no followers to show for this profile.",
+    privacyKind: "explicit_private",
+  },
+  {
+    phrase: "no following to show",
+    notice: "Facebook reported no following to show for this profile.",
+    privacyKind: "explicit_private",
+  },
+  {
+    phrase: "this content isn't available",
+    notice: "Facebook reported this content isn't available right now.",
+    privacyKind: "soft_unavailable",
+  },
+  {
+    phrase: "this page isn't available",
+    notice: "Facebook reported this page isn't available right now.",
+    privacyKind: "soft_unavailable",
+  },
+];
+
+const COMPACT_COUNT_REGEX =
+  /^\s*(\d{1,3}(?:,\d{3})*(?:\.\d+)?|\d+(?:\.\d+)?)\s*([KMB])?(?:\s+(?:followers?|following|friends?|likes?|posts?))?\s*$/i;
+
+const COMPACT_MULTIPLIERS: Record<string, number> = {
+  K: 1_000,
+  M: 1_000_000,
+  B: 1_000_000_000,
+};
+
+const HEADER_COUNT_PATTERNS: Record<FollowType, RegExp> = {
+  followers: /(?<![-\d.,])([\d.,]+\s*[KMB]?)\s+followers?\b/i,
+  following: /(?<![-\d.,])([\d.,]+\s*[KMB]?)\s+following\b/i,
+};
+
+function normalizeTextForMatching(text: string): string {
+  return text.replace(/[\u2018\u2019]/g, "'").toLowerCase();
+}
+
+/**
+ * Parses compact or comma-formatted Facebook counter strings (e.g. "1.6M",
+ * "842K followers", "12,340", "5 following") into non-negative integers.
+ */
+export function parseCompactCount(text: string): number | null {
+  if (!text) return null;
+  const match = text.match(COMPACT_COUNT_REGEX);
+  if (!match?.[1]) return null;
+
+  const base = Number(match[1].replace(/,/g, ""));
+  if (!Number.isFinite(base) || base < 0) return null;
+
+  const suffix = match[2]?.toUpperCase();
+  const multiplier = suffix ? (COMPACT_MULTIPLIERS[suffix] ?? 1) : 1;
+  const scaled = Math.round(base * multiplier);
+  return Number.isFinite(scaled) && scaled >= 0 ? scaled : null;
+}
+
+/**
+ * Extracts the header reported follower/following total matching `followType`
+ * and any official Facebook visibility cap or availability banner notice.
+ */
+export function detectFacebookHeaderSignals(signals: {
+  headerText: string;
+  bannerText: string;
+  followType: FollowType;
+}): { reportedTotal: number | null; capNotice: string | null } {
+  const countMatch = signals.headerText.match(HEADER_COUNT_PATTERNS[signals.followType]);
+  const reportedTotal = countMatch?.[1] ? parseCompactCount(countMatch[1]) : null;
+
+  const bannerLower = normalizeTextForMatching(signals.bannerText);
+  const headerLower = normalizeTextForMatching(signals.headerText);
+  const matchedRule =
+    CAP_NOTICE_RULES.find((rule) => bannerLower.includes(rule.phrase)) ??
+    CAP_NOTICE_RULES.find((rule) => headerLower.includes(rule.phrase));
+
+  return {
+    reportedTotal,
+    capNotice: matchedRule ? matchedRule.notice : null,
+  };
+}
+
+/**
+ * Distinguishes explicit profile privacy/empty-list notices from soft page
+ * unavailability messages so multi-target queues only auto-skip explicit locks.
+ */
+export function classifyPrivacySignal(
+  signals: DomGateSignals
+): "explicit_private" | "soft_unavailable" | null {
+  const bodyLower = normalizeTextForMatching(signals.bodyTextSnippet);
+  for (const rule of CAP_NOTICE_RULES) {
+    if (rule.privacyKind && bodyLower.includes(rule.phrase)) {
+      return rule.privacyKind;
+    }
+  }
   return null;
 }
