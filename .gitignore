@@ -4,3 +4,4 @@ storage/
 .superpowers/
 .env
 *.log
+*.tsbuildinfo
