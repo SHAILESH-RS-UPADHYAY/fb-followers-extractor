@@ -11,6 +11,10 @@ import {
   type RawDomCandidate,
 } from "@fb-extractor/core";
 import type { ExtensionMessage } from "../shared/messages";
+import {
+  sampleGateTextFromDom,
+  sampleHeaderAndBannerTextFromElements,
+} from "./dom-sampling";
 
 declare global {
   interface Window {
@@ -237,56 +241,19 @@ function emitUniqueRecords(session: ActiveScanSession, records: FollowerRecord[]
   return fresh.length;
 }
 
-function unwrapPrimaryMainContainer(main: Element): Element {
-  let current: Element = main;
-  for (let depth = 0; depth < 4 && current.childElementCount === 1; depth++) {
-    const child = current.firstElementChild;
-    if (!child) break;
-    current = child;
-  }
-  return current;
-}
-
-function sampleHeaderAndBannerText(sliceChars = 2500): {
-  headerText: string;
-  bannerText: string;
-} {
-  const main = document.querySelector('[role="main"]');
-  if (!main) {
-    const fallback = (document.body?.textContent ?? "").slice(0, sliceChars);
-    return { headerText: fallback, bannerText: fallback };
-  }
-
-  const container = unwrapPrimaryMainContainer(main);
-  const children = Array.from(container.children);
-  if (children.length === 0) {
-    const text = (container.textContent ?? "").slice(0, sliceChars);
-    return { headerText: text, bannerText: text };
-  }
-
-  const topSlice = children
-    .slice(0, 6)
-    .map((el) => (el.textContent ?? "").slice(0, sliceChars))
-    .join(" ");
-  const tailElements =
-    children.length > 6 ? children.slice(-4) : [children[children.length - 1]!];
-  const bottomSlice = tailElements
-    .map((el) => (el.textContent ?? "").slice(-sliceChars))
-    .join(" ");
-  const alertText = Array.from(main.querySelectorAll('[role="alert"], [role="status"]'))
-    .slice(0, 5)
-    .map((el) => (el.textContent ?? "").slice(0, 500))
-    .join(" ");
-  const dialogText = (document.querySelector('[role="dialog"]')?.textContent ?? "").slice(0, 1000);
-
-  return {
-    headerText: topSlice.slice(0, sliceChars),
-    bannerText: `${topSlice} ${alertText} ${bottomSlice} ${dialogText}`.slice(0, sliceChars * 2),
-  };
-}
-
 function emitHeaderSignals(session: ActiveScanSession): void {
-  const { headerText, bannerText } = sampleHeaderAndBannerText();
+  const main = document.querySelector('[role="main"]');
+  const alerts = Array.from(
+    (main ?? document).querySelectorAll('[role="alert"], [role="status"]')
+  );
+  const dialog = document.querySelector('[role="dialog"]');
+  const { headerText, bannerText } = sampleHeaderAndBannerTextFromElements({
+    main,
+    alerts,
+    dialog,
+    bodyTextFallback: main ? "" : (document.body?.textContent ?? ""),
+  });
+
   const signals = detectFacebookHeaderSignals({
     headerText,
     bannerText,
@@ -308,15 +275,14 @@ function emitHeaderSignals(session: ActiveScanSession): void {
 
 function sampleGateText(): string {
   const main = document.querySelector('[role="main"]');
-  const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
-  if (!main || main.childElementCount < 300) {
-    return (document.body?.innerText ?? dialogText).slice(0, 3000);
-  }
-  const children = Array.from(main.children);
-  const edgeText = [...children.slice(0, 5), ...children.slice(-5)]
-    .map((el) => el.textContent ?? "")
-    .join(" ");
-  return `${dialogText} ${edgeText}`.slice(0, 3000);
+  const dialogs = Array.from(document.querySelectorAll('[role="dialog"]'));
+  const alerts = Array.from(document.querySelectorAll('[role="alert"], [role="status"]'));
+  return sampleGateTextFromDom({
+    main,
+    dialogs,
+    alerts,
+    body: document.body,
+  });
 }
 
 function checkGate(session: ActiveScanSession): boolean {
@@ -391,23 +357,24 @@ function scrollFacebookContainers(allowFallbackNudge = false): void {
     return;
   }
 
-  window.scrollBy({ top: step, behavior: "smooth" });
-
   if (allowFallbackNudge && main) {
     const items = main.querySelectorAll('[role="listitem"], a[href]');
     const last = items[items.length - 1];
     if (last && "scrollIntoView" in last) {
       (last as HTMLElement).scrollIntoView({ behavior: "smooth", block: "end" });
+      return;
     }
   }
+
+  window.scrollBy({ top: step, behavior: "smooth" });
 }
 
 async function runScrollLoop(session: ActiveScanSession): Promise<void> {
   await sleep(900);
   if (session.stopped || activeSession !== session) return;
 
-  if (checkGate(session)) return;
   emitHeaderSignals(session);
+  if (checkGate(session)) return;
 
   let idleCycles = 0;
   let lastHeight = measureScrollHeight();

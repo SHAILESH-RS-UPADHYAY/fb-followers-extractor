@@ -28,6 +28,7 @@ export function createInitialRunState(): PersistedRunState {
     autoSkipPrivacy: true,
     targetLedger: [],
     currentTargetExtracted: 0,
+    cooldownToken: null,
     startedAt: null,
     updatedAt: new Date().toISOString(),
     lastError: null,

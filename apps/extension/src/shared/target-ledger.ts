@@ -2,6 +2,7 @@ import {
   scrubSensitiveText,
   type BlockReason,
   type NormalizedTarget,
+  type RunStatus,
   type TargetLedgerEntry,
   type TargetOutcomeStatus,
 } from "@fb-extractor/core";
@@ -40,8 +41,61 @@ export interface GateTransitionResult {
   targetStatus: TargetOutcomeStatus;
 }
 
+/** Input options for building a race-safe target completion / inter-target cooldown plan. */
+export interface StartCooldownPlanOptions {
+  runId: string;
+  ledger: readonly TargetLedgerEntry[];
+  targetIndex: number;
+  totalTargets: number;
+  finishedStatus: TargetOutcomeStatus;
+  finalExtracted: number;
+  interTargetDelayMs: number;
+  cooldownPrefix?: string;
+  finishedAt?: string;
+  token?: string;
+  blockReason?: BlockReason | null;
+  errorMessage?: string | null;
+}
+
+/** Deterministic state transition produced when a target ends or skips. */
+export type CooldownTransitionPlan =
+  | {
+      kind: "completed";
+      runId: string;
+      nextIndex: number;
+      cooldownToken: null;
+      pacingNote: null;
+      delayMs: 0;
+      targetLedger: TargetLedgerEntry[];
+    }
+  | {
+      kind: "cooldown";
+      runId: string;
+      nextIndex: number;
+      cooldownToken: string;
+      pacingNote: string;
+      delayMs: number;
+      targetLedger: TargetLedgerEntry[];
+    }
+  | {
+      kind: "advance_now";
+      runId: string;
+      nextIndex: number;
+      cooldownToken: null;
+      pacingNote: null;
+      delayMs: 0;
+      targetLedger: TargetLedgerEntry[];
+    };
+
 function assertNeverReason(reason: never): never {
   throw new Error(`Unhandled BlockReason: ${String(reason)}`);
+}
+
+function generateCooldownToken(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `cd_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
 }
 
 function computeCoveragePercent(
@@ -72,6 +126,25 @@ function sanitizeOptionalText(value: string | null): string | null {
   if (value === null) return null;
   const cleaned = scrubSensitiveText(value).trim();
   return cleaned.length > 0 ? cleaned : null;
+}
+
+/**
+ * Merges a prior target extracted count with a resumed session's emitted count via
+ * `Math.max` so reloading and re-scanning top-of-page cards never double-counts records.
+ */
+export function mergeResumedTargetCount(
+  existingExtracted: number,
+  resumedSessionExtracted: number
+): number {
+  const safeExisting =
+    Number.isFinite(existingExtracted) && existingExtracted >= 0
+      ? Math.floor(existingExtracted)
+      : 0;
+  const safeResumed =
+    Number.isFinite(resumedSessionExtracted) && resumedSessionExtracted >= 0
+      ? Math.floor(resumedSessionExtracted)
+      : 0;
+  return Math.max(safeExisting, safeResumed);
 }
 
 /**
@@ -145,7 +218,7 @@ export function applyTargetExtractedCount(
   const normalizedCount = Math.floor(extractedUnique);
 
   return updateLedgerEntry(ledger, targetIndex, (entry) => {
-    const nextExtracted = Math.max(entry.extractedUnique, normalizedCount);
+    const nextExtracted = mergeResumedTargetCount(entry.extractedUnique, normalizedCount);
     return {
       ...entry,
       extractedUnique: nextExtracted,
@@ -168,7 +241,7 @@ export function applyTargetStatus(
       update.extractedUnique !== undefined &&
       Number.isFinite(update.extractedUnique) &&
       update.extractedUnique >= 0
-        ? Math.max(entry.extractedUnique, Math.floor(update.extractedUnique))
+        ? mergeResumedTargetCount(entry.extractedUnique, update.extractedUnique)
         : entry.extractedUnique;
 
     return {
@@ -185,6 +258,125 @@ export function applyTargetStatus(
       finishedAt: update.finishedAt !== undefined ? update.finishedAt : entry.finishedAt,
     };
   });
+}
+
+/**
+ * Finalizes the current target entry and produces a cooldown or immediate-advance plan.
+ * During cooldown, the finished target is locked as finalized while the next entry stays
+ * `"pending"` until `activateCooldownTarget` runs after the delay.
+ */
+export function startCooldownPlan(
+  options: StartCooldownPlanOptions
+): CooldownTransitionPlan {
+  const finishedAt = options.finishedAt ?? new Date().toISOString();
+  const updatedLedger = applyTargetStatus(options.ledger, options.targetIndex, {
+    status: options.finishedStatus,
+    extractedUnique: options.finalExtracted,
+    finishedAt,
+    ...(options.blockReason !== undefined ? { blockReason: options.blockReason } : {}),
+    ...(options.errorMessage !== undefined ? { errorMessage: options.errorMessage } : {}),
+  });
+
+  const nextIndex = options.targetIndex + 1;
+  if (nextIndex >= options.totalTargets) {
+    return {
+      kind: "completed",
+      runId: options.runId,
+      nextIndex,
+      cooldownToken: null,
+      pacingNote: null,
+      delayMs: 0,
+      targetLedger: updatedLedger,
+    };
+  }
+
+  if (options.interTargetDelayMs > 0) {
+    const secs = Math.round(options.interTargetDelayMs / 1000);
+    const prefix = options.cooldownPrefix ?? "Cooling down";
+    return {
+      kind: "cooldown",
+      runId: options.runId,
+      nextIndex,
+      cooldownToken: options.token ?? generateCooldownToken(),
+      pacingNote: `${prefix} ${secs}s before next profile...`,
+      delayMs: options.interTargetDelayMs,
+      targetLedger: updatedLedger,
+    };
+  }
+
+  return {
+    kind: "advance_now",
+    runId: options.runId,
+    nextIndex,
+    cooldownToken: null,
+    pacingNote: null,
+    delayMs: 0,
+    targetLedger: updatedLedger,
+  };
+}
+
+/**
+ * Checks whether an active run still owns the matching non-cancelled `cooldownToken`.
+ */
+export function canAdvanceAfterCooldown(
+  state: { runId: string | null; status: RunStatus; cooldownToken?: string | null },
+  plan: { runId: string; cooldownToken: string }
+): boolean {
+  return (
+    state.runId === plan.runId &&
+    state.status === "running" &&
+    state.cooldownToken === plan.cooldownToken
+  );
+}
+
+/**
+ * Transitions the next target entry from `"pending"` to `"running"` after cooldown.
+ */
+export function activateCooldownTarget(
+  ledger: readonly TargetLedgerEntry[],
+  targetIndex: number,
+  startedAt?: string
+): TargetLedgerEntry[] {
+  const now = startedAt ?? new Date().toISOString();
+  const existingStartedAt = ledger[targetIndex]?.startedAt ?? now;
+  return applyTargetStatus(ledger, targetIndex, {
+    status: "running",
+    blockReason: null,
+    errorMessage: null,
+    startedAt: existingStartedAt,
+    finishedAt: null,
+  });
+}
+
+/**
+ * Validates whether `SKIP_TARGET` is allowed for the current run status and maps
+ * the target outcome status from the active block reason. Returns `null` when no-op.
+ */
+export function resolveSkipTargetStatus(options: {
+  runId: string | null;
+  status: RunStatus;
+  blockReason: BlockReason | null;
+}): TargetOutcomeStatus | null {
+  if (
+    !options.runId ||
+    (options.status !== "running" && options.status !== "paused" && options.status !== "blocked")
+  ) {
+    return null;
+  }
+
+  switch (options.blockReason) {
+    case "rate_limited":
+      return "blocked_rate_limit";
+    case "login_wall":
+    case "checkpoint":
+      return "blocked_auth";
+    case "privacy_restricted":
+    case "tab_closed":
+    case null:
+      return "skipped_privacy";
+    default:
+      return assertNeverReason(options.blockReason);
+  }
 }
 
 /**

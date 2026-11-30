@@ -32,6 +32,7 @@ export interface PersistedRunState {
   autoSkipPrivacy?: boolean;
   targetLedger?: TargetLedgerEntry[];
   currentTargetExtracted?: number;
+  cooldownToken?: string | null;
   startedAt: string | null;
   updatedAt: string;
   lastError: string | null;

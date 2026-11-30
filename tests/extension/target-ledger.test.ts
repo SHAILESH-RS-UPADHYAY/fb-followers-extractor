@@ -1,11 +1,16 @@
 import { describe, expect, it } from "vitest";
 import type { NormalizedTarget } from "../../packages/core/src/types";
 import {
+  activateCooldownTarget,
   applyTargetExtractedCount,
   applyTargetHeaderSignals,
   applyTargetStatus,
+  canAdvanceAfterCooldown,
   initTargetLedger,
+  mergeResumedTargetCount,
   resolveGateTransition,
+  resolveSkipTargetStatus,
+  startCooldownPlan,
 } from "../../apps/extension/src/shared/target-ledger";
 
 const SAMPLE_TARGETS: NormalizedTarget[] = [
@@ -361,6 +366,194 @@ describe("target-ledger", () => {
         action: "pause_blocked",
         targetStatus: "paused",
       });
+    });
+  });
+
+  describe("startCooldownPlan & cooldownToken guards", () => {
+    it("finalizes finished target, leaves next target pending during cooldown, and advances targetIndex with a fresh cooldownToken", () => {
+      const initial = initTargetLedger(SAMPLE_TARGETS, "2026-11-30T07:00:00.000Z");
+      const plan = startCooldownPlan({
+        runId: "run_1",
+        ledger: initial,
+        targetIndex: 0,
+        totalTargets: SAMPLE_TARGETS.length,
+        finishedStatus: "completed",
+        finalExtracted: 42,
+        interTargetDelayMs: 15000,
+        cooldownPrefix: "Cooling down",
+        finishedAt: "2026-11-30T07:02:00.000Z",
+        token: "tok_abc",
+      });
+
+      expect(plan.kind).toBe("cooldown");
+      if (plan.kind !== "cooldown") throw new Error("Expected cooldown plan");
+      expect(plan.nextIndex).toBe(1);
+      expect(plan.cooldownToken).toBe("tok_abc");
+      expect(plan.pacingNote).toBe("Cooling down 15s before next profile...");
+      expect(plan.targetLedger[0]).toMatchObject({
+        status: "completed",
+        extractedUnique: 42,
+        finishedAt: "2026-11-30T07:02:00.000Z",
+      });
+      // Next target must stay pending until cooldown completes so a mid-cooldown pause keeps target 0 completed
+      expect(plan.targetLedger[1]?.status).toBe("pending");
+      expect(plan.targetLedger[1]?.startedAt).toBeNull();
+    });
+
+    it("returns completed plan when finishing the final target", () => {
+      const initial = initTargetLedger(SAMPLE_TARGETS, "2026-11-30T07:00:00.000Z");
+      const plan = startCooldownPlan({
+        runId: "run_1",
+        ledger: initial,
+        targetIndex: 2,
+        totalTargets: SAMPLE_TARGETS.length,
+        finishedStatus: "skipped_privacy",
+        finalExtracted: 0,
+        interTargetDelayMs: 15000,
+        finishedAt: "2026-11-30T07:10:00.000Z",
+      });
+
+      expect(plan.kind).toBe("completed");
+      expect(plan.cooldownToken).toBeNull();
+      expect(plan.targetLedger[2]?.status).toBe("skipped_privacy");
+    });
+
+    it("verifies runId, running status, and matching cooldownToken before advancing after cooldown", () => {
+      const plan = { runId: "run_1", cooldownToken: "tok_abc" };
+      expect(
+        canAdvanceAfterCooldown(
+          { runId: "run_1", status: "running", cooldownToken: "tok_abc" },
+          plan
+        )
+      ).toBe(true);
+      expect(
+        canAdvanceAfterCooldown(
+          { runId: "run_1", status: "paused", cooldownToken: "tok_abc" },
+          plan
+        )
+      ).toBe(false);
+      expect(
+        canAdvanceAfterCooldown(
+          { runId: "run_1", status: "running", cooldownToken: "tok_other" },
+          plan
+        )
+      ).toBe(false);
+      expect(
+        canAdvanceAfterCooldown(
+          { runId: "run_1", status: "running", cooldownToken: null },
+          plan
+        )
+      ).toBe(false);
+      expect(
+        canAdvanceAfterCooldown(
+          { runId: "run_2", status: "running", cooldownToken: "tok_abc" },
+          plan
+        )
+      ).toBe(false);
+    });
+
+    it("activates the next pending target cleanly once cooldown succeeds", () => {
+      const initial = initTargetLedger(SAMPLE_TARGETS, "2026-11-30T07:00:00.000Z");
+      const plan = startCooldownPlan({
+        runId: "run_1",
+        ledger: initial,
+        targetIndex: 0,
+        totalTargets: 3,
+        finishedStatus: "completed",
+        finalExtracted: 10,
+        interTargetDelayMs: 15000,
+        finishedAt: "2026-11-30T07:01:00.000Z",
+        token: "tok_1",
+      });
+      const activated = activateCooldownTarget(
+        plan.targetLedger,
+        1,
+        "2026-11-30T07:01:15.000Z"
+      );
+
+      expect(activated[0]?.status).toBe("completed");
+      expect(activated[1]).toMatchObject({
+        status: "running",
+        startedAt: "2026-11-30T07:01:15.000Z",
+        finishedAt: null,
+        blockReason: null,
+        errorMessage: null,
+      });
+    });
+  });
+
+  describe("resolveSkipTargetStatus", () => {
+    it("rejects idle, completed, failed, navigating, or null runId as no-op", () => {
+      expect(
+        resolveSkipTargetStatus({ runId: null, status: "running", blockReason: null })
+      ).toBeNull();
+      expect(
+        resolveSkipTargetStatus({ runId: "run_1", status: "idle", blockReason: null })
+      ).toBeNull();
+      expect(
+        resolveSkipTargetStatus({ runId: "run_1", status: "completed", blockReason: null })
+      ).toBeNull();
+      expect(
+        resolveSkipTargetStatus({ runId: "run_1", status: "failed", blockReason: null })
+      ).toBeNull();
+      expect(
+        resolveSkipTargetStatus({ runId: "run_1", status: "navigating", blockReason: null })
+      ).toBeNull();
+    });
+
+    it("maps rate_limited and auth blocks cleanly while mapping privacy/manual skips to skipped_privacy", () => {
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "blocked",
+          blockReason: "rate_limited",
+        })
+      ).toBe("blocked_rate_limit");
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "blocked",
+          blockReason: "login_wall",
+        })
+      ).toBe("blocked_auth");
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "blocked",
+          blockReason: "checkpoint",
+        })
+      ).toBe("blocked_auth");
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "blocked",
+          blockReason: "privacy_restricted",
+        })
+      ).toBe("skipped_privacy");
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "paused",
+          blockReason: null,
+        })
+      ).toBe("skipped_privacy");
+      expect(
+        resolveSkipTargetStatus({
+          runId: "run_1",
+          status: "running",
+          blockReason: null,
+        })
+      ).toBe("skipped_privacy");
+    });
+  });
+
+  describe("mergeResumedTargetCount", () => {
+    it("uses Math.max across prior and resumed session counts without double-counting reloaded top cards", () => {
+      expect(mergeResumedTargetCount(50, 50)).toBe(50);
+      expect(mergeResumedTargetCount(50, 20)).toBe(50);
+      expect(mergeResumedTargetCount(50, 72)).toBe(72);
+      expect(mergeResumedTargetCount(0, 15)).toBe(15);
+      expect(mergeResumedTargetCount(-1, Number.NaN)).toBe(0);
     });
   });
 });
