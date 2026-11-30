@@ -1,3 +1,4 @@
+import { serializeTableToCsv, type CsvCellValue } from "./exporter";
 import { scrubSensitiveText } from "./sanitizer";
 import type {
   BatchCoverageReport,
@@ -41,58 +42,90 @@ export interface BuildBatchCoverageReportInput {
   generatedAt?: string;
 }
 
-type CsvCellValue = string | number | boolean | null | undefined;
-
 function assertNeverStatus(status: never): never {
   throw new Error(`Unhandled TargetOutcomeStatus: ${String(status)}`);
 }
 
-function computeTargetCoveragePercent(target: TargetLedgerEntry): number | null {
-  if (target.reportedTotal === null || target.reportedTotal <= 0) {
+function sanitizeReportedTotal(value: number | null): number | null {
+  if (value === null || !Number.isFinite(value) || value < 0) {
     return null;
   }
-  if (target.coveragePercent !== null && Number.isFinite(target.coveragePercent)) {
-    return Math.min(100, Math.max(0, Number(target.coveragePercent.toFixed(2))));
+  return value;
+}
+
+function sanitizeNullableText(value: string | null): string | null {
+  if (!value) return null;
+  const cleaned = scrubSensitiveText(value).trim();
+  return cleaned.length > 0 ? cleaned : null;
+}
+
+function computeTargetCoveragePercent(
+  reportedTotal: number | null,
+  extractedUnique: number,
+  existingCoveragePercent: number | null
+): number | null {
+  if (reportedTotal === null || !Number.isFinite(reportedTotal) || reportedTotal <= 0) {
+    return null;
   }
-  const pct = (target.extractedUnique / target.reportedTotal) * 100;
+  if (existingCoveragePercent !== null && Number.isFinite(existingCoveragePercent)) {
+    return Math.min(100, Math.max(0, Number(existingCoveragePercent.toFixed(2))));
+  }
+  if (!Number.isFinite(extractedUnique) || extractedUnique < 0) {
+    return 0;
+  }
+  const pct = (extractedUnique / reportedTotal) * 100;
   return Math.min(100, Math.max(0, Number(pct.toFixed(2))));
 }
 
 function normalizeTargetEntry(target: TargetLedgerEntry): TargetLedgerEntry {
-  const cleanCapNotice = target.capNotice
-    ? scrubSensitiveText(target.capNotice).trim() || null
-    : null;
-  const cleanError = target.errorMessage
-    ? scrubSensitiveText(target.errorMessage).trim() || null
-    : null;
+  const cleanReportedTotal = sanitizeReportedTotal(target.reportedTotal);
 
   return {
     ...target,
-    coveragePercent: computeTargetCoveragePercent(target),
-    capNotice: cleanCapNotice,
-    errorMessage: cleanError,
+    targetUrl: scrubSensitiveText(target.targetUrl).trim(),
+    sourceInput: scrubSensitiveText(target.sourceInput).trim(),
+    slugOrId: scrubSensitiveText(target.slugOrId).trim(),
+    reportedTotal: cleanReportedTotal,
+    coveragePercent: computeTargetCoveragePercent(
+      cleanReportedTotal,
+      target.extractedUnique,
+      target.coveragePercent
+    ),
+    capNotice: sanitizeNullableText(target.capNotice),
+    errorMessage: sanitizeNullableText(target.errorMessage),
   };
 }
 
-function escapeCsvCell(value: CsvCellValue): string {
-  if (value === null || value === undefined) return "";
-  const str = String(value);
-  if (/[",\r\n]/.test(str)) {
-    return `"${str.replace(/"/g, '""')}"`;
-  }
-  return str;
+function normalizeMarkdownInline(value: string): string {
+  return scrubSensitiveText(value).replace(/\r?\n+/g, " ").trim();
 }
 
-function escapeMarkdownCell(value: string): string {
-  return value.replace(/\|/g, "\\|").replace(/\r?\n/g, " ");
+function escapeMarkdownTableCell(value: string): string {
+  return normalizeMarkdownInline(value).replace(/\|/g, "\\|");
+}
+
+function formatTargetMarkdownNotes(target: TargetLedgerEntry): string {
+  const parts: string[] = [];
+  for (const raw of [target.capNotice, target.blockReason, target.errorMessage]) {
+    if (!raw) continue;
+    const cleaned = escapeMarkdownTableCell(raw);
+    if (cleaned) {
+      parts.push(cleaned);
+    }
+  }
+  return parts.length > 0 ? parts.join("; ") : "-";
 }
 
 function formatCount(value: number | null): string {
-  return value === null ? "N/A" : value.toLocaleString("en-US");
+  return value === null || !Number.isFinite(value) ? "N/A" : value.toLocaleString("en-US");
 }
 
 function formatPercent(value: number | null): string {
-  return value === null ? "N/A" : `${value}%`;
+  return value === null || !Number.isFinite(value) ? "N/A" : `${value}%`;
+}
+
+function scrubCsvCellValue(value: CsvCellValue): CsvCellValue {
+  return typeof value === "string" ? scrubSensitiveText(value) : value;
 }
 
 /**
@@ -103,6 +136,7 @@ export function buildBatchCoverageReport(
   input: BuildBatchCoverageReportInput
 ): BatchCoverageReport {
   const normalizedTargets = input.targets.map(normalizeTargetEntry);
+  const runId = scrubSensitiveText(input.runId).trim();
   const generatedAt = input.generatedAt?.trim() || new Date().toISOString();
   const authorizingAccount = scrubSensitiveText(input.authorizingAccount).trim();
 
@@ -143,10 +177,14 @@ export function buildBatchCoverageReport(
         assertNeverStatus(status);
     }
 
-    if (target.reportedTotal !== null && Number.isFinite(target.reportedTotal)) {
+    if (target.reportedTotal !== null) {
       hasReportedTotal = true;
       reportedSum += target.reportedTotal;
-      if (target.reportedTotal > 0) {
+      if (
+        target.reportedTotal > 0 &&
+        Number.isFinite(target.extractedUnique) &&
+        target.extractedUnique > 0
+      ) {
         matchedExtracted += target.extractedUnique;
       }
     } else {
@@ -172,7 +210,7 @@ export function buildBatchCoverageReport(
   }
 
   return {
-    runId: input.runId,
+    runId,
     generatedAt,
     authorizingAccount,
     targetsTotal: normalizedTargets.length,
@@ -194,15 +232,19 @@ export function buildBatchCoverageReport(
 
 /**
  * Formats a `BatchCoverageReport` as human-readable Markdown with queue totals,
- * platform-cap disclosures, and a per-target coverage table.
+ * scrubbed metadata, platform-cap disclosures, and a per-target coverage table.
  */
 export function formatCoverageReportMarkdown(report: BatchCoverageReport): string {
+  const safeRunId = normalizeMarkdownInline(report.runId);
+  const safeGeneratedAt = normalizeMarkdownInline(report.generatedAt);
+  const safeAuthorizingAccount = normalizeMarkdownInline(report.authorizingAccount);
+
   const lines: string[] = [
     "# Batch Coverage Report",
     "",
-    `- **Run ID:** ${report.runId}`,
-    `- **Generated At:** ${report.generatedAt}`,
-    `- **Authorizing Account:** ${report.authorizingAccount || "(unspecified)"}`,
+    `- **Run ID:** ${safeRunId}`,
+    `- **Generated At:** ${safeGeneratedAt}`,
+    `- **Authorizing Account:** ${safeAuthorizingAccount || "(unspecified)"}`,
     "",
     "## Summary",
     "",
@@ -221,10 +263,14 @@ export function formatCoverageReportMarkdown(report: BatchCoverageReport): strin
     "",
   ];
 
-  if (report.capDisclosures.length === 0) {
+  const cleanDisclosures = report.capDisclosures
+    .map((disclosure) => normalizeMarkdownInline(disclosure))
+    .filter((disclosure) => disclosure.length > 0);
+
+  if (cleanDisclosures.length === 0) {
     lines.push("- None");
   } else {
-    for (const disclosure of report.capDisclosures) {
+    for (const disclosure of cleanDisclosures) {
       lines.push(`- ${disclosure}`);
     }
   }
@@ -238,9 +284,14 @@ export function formatCoverageReportMarkdown(report: BatchCoverageReport): strin
   );
 
   for (const target of report.targets) {
-    const note = target.capNotice || target.blockReason || target.errorMessage || "-";
+    const cleanReported = sanitizeReportedTotal(target.reportedTotal);
+    const cleanCoverage = computeTargetCoveragePercent(
+      cleanReported,
+      target.extractedUnique,
+      target.coveragePercent
+    );
     lines.push(
-      `| ${escapeMarkdownCell(target.slugOrId)} | ${target.followType} | ${target.status} | ${formatCount(target.reportedTotal)} | ${formatCount(target.extractedUnique)} | ${formatCount(target.newUniqueContributed)} | ${formatPercent(target.coveragePercent)} | ${escapeMarkdownCell(note)} |`
+      `| ${escapeMarkdownTableCell(target.slugOrId)} | ${target.followType} | ${target.status} | ${formatCount(cleanReported)} | ${formatCount(target.extractedUnique)} | ${formatCount(target.newUniqueContributed)} | ${formatPercent(cleanCoverage)} | ${formatTargetMarkdownNotes(target)} |`
     );
   }
 
@@ -249,16 +300,12 @@ export function formatCoverageReportMarkdown(report: BatchCoverageReport): strin
 }
 
 /**
- * Serializes per-target coverage ledger rows into UTF-8 BOM + RFC 4180 CSV.
+ * Serializes per-target coverage ledger rows into UTF-8 BOM + RFC 4180 CSV with secret scrubbing.
  */
 export function serializeCoverageReportCsv(report: BatchCoverageReport): string {
-  const header = `\uFEFF${COVERAGE_CSV_COLUMNS.join(",")}\r\n`;
-  if (report.targets.length === 0) {
-    return header;
-  }
-
-  const rows = report.targets.map((target) =>
-    COVERAGE_CSV_COLUMNS.map((col) => escapeCsvCell(target[col])).join(",")
+  return serializeTableToCsv(
+    report.targets,
+    COVERAGE_CSV_COLUMNS,
+    (target, col) => scrubCsvCellValue(target[col])
   );
-  return `${header}${rows.join("\r\n")}\r\n`;
 }

@@ -36,8 +36,16 @@ function isPlainObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
-function isMetaEntryCandidate(value: unknown): value is Record<string, unknown> {
+function isMetaEntryCandidate(
+  value: unknown
+): value is Record<string, unknown> & { string_list_data: unknown[] } {
   return isPlainObject(value) && Array.isArray(value.string_list_data);
+}
+
+function readMetaTextField(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const decoded = decodeMetaMojibake(value).trim();
+  return decoded.length > 0 ? decoded : null;
 }
 
 function extractCleanHandle(value: string): string | null {
@@ -201,9 +209,9 @@ export function parseMetaDyiExport(
       continue;
     }
 
-    const stringList = rawEntry.string_list_data as unknown[];
+    const stringList = rawEntry.string_list_data;
     const rawEntryTitle =
-      typeof rawEntry.title === "string" ? decodeMetaMojibake(rawEntry.title).trim() : "";
+      readMetaTextField(rawEntry.title) ?? readMetaTextField(rawEntry.name) ?? "";
 
     for (const rawItem of stringList) {
       if (!isPlainObject(rawItem)) {
@@ -211,8 +219,7 @@ export function parseMetaDyiExport(
       }
 
       const rawHref = typeof rawItem.href === "string" ? rawItem.href.trim() : "";
-      const rawValue =
-        typeof rawItem.value === "string" ? decodeMetaMojibake(rawItem.value).trim() : "";
+      const rawValue = readMetaTextField(rawItem.value) ?? "";
 
       let canonicalUrl: string;
       if (rawHref) {

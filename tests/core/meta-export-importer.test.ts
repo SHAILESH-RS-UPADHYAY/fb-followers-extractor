@@ -177,6 +177,15 @@ describe("parseMetaDyiExport", () => {
             },
           ],
         },
+        {
+          name: "Ren\u00c3\u00a9e Friend",
+          string_list_data: [
+            {
+              href: "https://www.facebook.com/renee.friend",
+              value: "renee.friend",
+            },
+          ],
+        },
       ],
     });
     const friendsResult = parseMetaDyiExport(friendsPayload, {
@@ -188,7 +197,55 @@ describe("parseMetaDyiExport", () => {
     expect(friendsResult.records[0]).toMatchObject({
       profileId: "legacy.friend",
       username: "legacy.friend",
+      title: "Legacy Friend",
       url: "https://www.facebook.com/legacy.friend",
+    });
+    expect(friendsResult.records[1]).toMatchObject({
+      profileId: "renee.friend",
+      username: "renee.friend",
+      title: "Renée Friend",
+      url: "https://www.facebook.com/renee.friend",
+    });
+
+    const relFollowingPayload = JSON.stringify({
+      relationships_following: [
+        {
+          title: "Container Title",
+          string_list_data: [
+            {
+              href: "https://www.facebook.com/first.account",
+              value: "First Account",
+              timestamp: 1710000000,
+            },
+            {
+              href: "https://www.facebook.com/second.account",
+              value: "Second Account",
+              timestamp: 1710000100,
+            },
+          ],
+        },
+      ],
+    });
+    const relFollowingRes = parseMetaDyiExport(relFollowingPayload, {
+      authorizingAccount: "acct_main",
+      sourceLabel: "relationships_following.json",
+      targetUrl: "https://www.facebook.com/me/following?c_user=12345&xs=secret_cookie",
+      collectedAt: "2026-11-30T09:00:00.000Z",
+    });
+    expect(relFollowingRes.provenance.targetUrl).toBe(
+      "https://www.facebook.com/me/following?c_user=[REDACTED]&xs=[REDACTED]"
+    );
+    expect(relFollowingRes.records).toHaveLength(2);
+    expect(relFollowingRes.records[0]).toMatchObject({
+      followType: "following",
+      profileId: "first.account",
+      title: "First Account",
+      sourceUrl: "https://www.facebook.com/me/following?c_user=[REDACTED]&xs=[REDACTED]",
+    });
+    expect(relFollowingRes.records[1]).toMatchObject({
+      followType: "following",
+      profileId: "second.account",
+      title: "Second Account",
     });
   });
 

@@ -35,9 +35,12 @@ export const AUDITED_CSV_COLUMNS = [
 
 export type AuditedCsvColumn = (typeof AUDITED_CSV_COLUMNS)[number];
 
-type CsvCellValue = string | number | boolean | null | undefined;
+export type CsvCellValue = string | number | boolean | null | undefined;
 
-function escapeCsvCell(value: CsvCellValue): string {
+/**
+ * Escapes a single CSV cell value according to RFC 4180 rules.
+ */
+export function escapeCsvCell(value: CsvCellValue): string {
   if (value === null || value === undefined) return "";
   const str = String(value);
   if (/[",\r\n]/.test(str)) {
@@ -46,11 +49,17 @@ function escapeCsvCell(value: CsvCellValue): string {
   return str;
 }
 
-function serializeCsvHeaderRow(columns: readonly string[]): string {
+/**
+ * Returns a UTF-8 BOM + CSV header row for the provided column list.
+ */
+export function serializeCsvHeaderRow(columns: readonly string[]): string {
   return `\uFEFF${columns.join(",")}\r\n`;
 }
 
-function serializeCsvDataRows<TRecord, TColumn extends string>(
+/**
+ * Serializes tabular records into RFC 4180 CSV data rows without a BOM or header.
+ */
+export function serializeCsvDataRows<TRecord, TColumn extends string>(
   records: readonly TRecord[],
   columns: readonly TColumn[],
   getCell: (record: TRecord, column: TColumn) => CsvCellValue
@@ -60,6 +69,17 @@ function serializeCsvDataRows<TRecord, TColumn extends string>(
     columns.map((col) => escapeCsvCell(getCell(record, col))).join(",")
   );
   return `${rows.join("\r\n")}\r\n`;
+}
+
+/**
+ * Serializes tabular records into a complete UTF-8 BOM + RFC 4180 CSV document.
+ */
+export function serializeTableToCsv<TRecord, TColumn extends string>(
+  records: readonly TRecord[],
+  columns: readonly TColumn[],
+  getCell: (record: TRecord, column: TColumn) => CsvCellValue
+): string {
+  return serializeCsvHeaderRow(columns) + serializeCsvDataRows(records, columns, getCell);
 }
 
 function serializeJsonStreamChunkItems<TRecord>(
@@ -173,7 +193,7 @@ export function serializeJsonStreamTail(options: { flat?: boolean } = {}): strin
  * open Unicode/emoji names and multiline bios cleanly.
  */
 export function serializeRecordsToCsv(records: readonly FollowerRecord[]): string {
-  return serializeCsvHeader() + serializeCsvRows(records);
+  return serializeTableToCsv(records, CSV_COLUMNS, (record, col) => record[col]);
 }
 
 /**
@@ -194,7 +214,7 @@ export function serializeAuditedCsvRows(records: readonly CanonicalAudienceRecor
  * Serializes canonical audience records into a complete 24-column UTF-8 BOM RFC 4180 CSV document.
  */
 export function serializeAuditedRecordsToCsv(records: readonly CanonicalAudienceRecord[]): string {
-  return serializeAuditedCsvHeader() + serializeAuditedCsvRows(records);
+  return serializeTableToCsv(records, AUDITED_CSV_COLUMNS, getAuditedCsvCell);
 }
 
 /**
