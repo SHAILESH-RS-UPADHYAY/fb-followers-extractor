@@ -86,17 +86,16 @@ function safeCanonicalizeUrl(rawUrl: string, allowLocalhost: boolean): string {
   }
 }
 
+function cleanUsername(username: string | null | undefined): string | null {
+  const cleaned = (username ?? "").trim().replace(/^@+/, "");
+  return cleaned || null;
+}
+
 /**
  * Extracts a lowercase normalized handle from a Facebook profile URL, or null for ID/system paths.
  */
 export function extractNormalizedHandleFromUrl(rawOrCanonicalUrl: string): string | null {
-  const username = extractUsernameFromUrl(rawOrCanonicalUrl)?.trim().toLowerCase();
-  return username || null;
-}
-
-function cleanUsername(username: string | null | undefined): string | null {
-  const cleaned = (username ?? "").trim().replace(/^@+/, "");
-  return cleaned || null;
+  return cleanUsername(extractUsernameFromUrl(rawOrCanonicalUrl))?.toLowerCase() ?? null;
 }
 
 function normalizeHandle(
@@ -310,59 +309,58 @@ export class AudiencePipeline {
     return null;
   }
 
+  private bindHandleKey(key: string | null, index: number, uncontestedOnly: boolean): void {
+    if (!key) return;
+    if (uncontestedOnly && this.byHandle.has(key)) {
+      return;
+    }
+    this.byHandle.set(key, index);
+  }
+
   private bindEntityIndices(
     index: number,
     entity: CanonicalAudienceRecord,
     allowLocalhost: boolean,
     extraHandles: ReadonlyArray<string | null | undefined> = [],
-    extraUrls: ReadonlyArray<string | null | undefined> = []
+    extraUrls: ReadonlyArray<string | null | undefined> = [],
+    options: { uncontestedHandlesOnly?: boolean } = {}
   ): void {
     const trimmedId = entity.profileId.trim();
     const canonicalUrl = safeCanonicalizeUrl(entity.url, allowLocalhost);
     const primaryHandle = normalizeHandle(entity.username, canonicalUrl);
     const urlHandle = extractNormalizedHandleFromUrl(canonicalUrl);
     const urlKey = compactCanonicalUrlKey(canonicalUrl);
+    const uncontestedHandlesOnly = Boolean(options.uncontestedHandlesOnly);
 
     // Only index immutable numeric IDs in byProfileId unless no handle/URL exists at all.
     if (trimmedId && (isImmutableNumericId(trimmedId) || (!primaryHandle && !urlKey))) {
       this.byProfileId.set(trimmedId, index);
     }
 
-    // Current active handles & canonical URL always bind to the current owner.
+    // Current active handles & canonical URL bind unconditionally unless explicitly uncontested-only (e.g. absent baseline rows).
     for (const h of [primaryHandle, urlHandle]) {
       const normalized = cleanUsername(h)?.toLowerCase();
       if (normalized) {
-        this.byHandle.set(handleIndexKey(normalized), index);
+        this.bindHandleKey(handleIndexKey(normalized), index, uncontestedHandlesOnly);
       }
     }
-    if (urlKey) {
-      this.byHandle.set(urlKey, index);
-    }
+    this.bindHandleKey(urlKey, index, uncontestedHandlesOnly);
 
     // Historical aliases bind only when uncontested so reclaimed handles keep their active owner.
     for (const h of [...entity.previousHandles, ...extraHandles]) {
       const normalized = cleanUsername(h)?.toLowerCase();
       if (normalized) {
-        const key = handleIndexKey(normalized);
-        if (!this.byHandle.has(key)) {
-          this.byHandle.set(key, index);
-        }
+        this.bindHandleKey(handleIndexKey(normalized), index, true);
       }
     }
 
     for (const rawUrl of extraUrls) {
       if (!rawUrl) continue;
       const canon = safeCanonicalizeUrl(rawUrl, allowLocalhost);
-      const key = compactCanonicalUrlKey(canon);
-      if (key && !this.byHandle.has(key)) {
-        this.byHandle.set(key, index);
-      }
+      this.bindHandleKey(compactCanonicalUrlKey(canon), index, true);
       const extracted = extractNormalizedHandleFromUrl(canon);
       if (extracted) {
-        const extractedKey = handleIndexKey(extracted);
-        if (!this.byHandle.has(extractedKey)) {
-          this.byHandle.set(extractedKey, index);
-        }
+        this.bindHandleKey(handleIndexKey(extracted), index, true);
       }
     }
   }
@@ -649,7 +647,9 @@ export class AudiencePipeline {
 
       const index = this.entities.length;
       this.entities.push(cloned);
-      this.bindEntityIndices(index, cloned, allowLocalhost);
+      this.bindEntityIndices(index, cloned, allowLocalhost, [], [], {
+        uncontestedHandlesOnly: true,
+      });
     }
 
     return { matched, markedMissing };

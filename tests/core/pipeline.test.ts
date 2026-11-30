@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { AudiencePipeline } from "../../packages/core/src/pipeline";
+import {
+  AudiencePipeline,
+  extractNormalizedHandleFromUrl,
+} from "../../packages/core/src/pipeline";
 import type {
   CanonicalAudienceRecord,
   FollowerRecord,
@@ -539,5 +542,54 @@ describe("AudiencePipeline", () => {
     expect(reconciled).toEqual({ matched: 1, markedMissing: 0 });
     expect(pipeline.getRecords()[0]?.accountStatus).toBe("active");
     expect(pipeline.getRecords()[0]?.previousHandles).toEqual([]);
+    expect(extractNormalizedHandleFromUrl("https://www.facebook.com/@john.doe")).toBe("john.doe");
+  });
+
+  it("preserves active handle ownership when reconcileBaseline inserts an absent former owner of the same handle", () => {
+    const targetUrl = "https://www.facebook.com/TargetPage/followers";
+    const baselinePipeline = new AudiencePipeline();
+    baselinePipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+        extractedAt: "2026-11-01T00:00:00.000Z",
+      }),
+      makeProvenance({ targetUrl, collectedAt: "2026-11-01T00:00:00.000Z" })
+    );
+    const baseline = baselinePipeline.getRecords();
+
+    // Current run sees new active owner 1000222 on john.doe (while former owner 1000111 is absent)
+    const currentPipeline = new AudiencePipeline();
+    currentPipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000222",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+        extractedAt: "2026-11-29T00:00:00.000Z",
+      }),
+      makeProvenance({ targetUrl, sourceLabel: "Current Run", collectedAt: "2026-11-29T00:00:00.000Z" })
+    );
+
+    const reconciled = currentPipeline.reconcileBaseline(baseline, {
+      targetUrl,
+      pullWasCapped: false,
+      reconciledAt: "2026-11-30T00:00:00.000Z",
+    });
+    expect(reconciled).toEqual({ matched: 0, markedMissing: 1 });
+
+    // Slug-only record for john.doe must still resolve to active owner 1000222 (not absent 1000111)
+    const slugMatch = currentPipeline.ingest(
+      makeFollowerRecord({
+        profileId: "john.doe",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ targetUrl, sourceLabel: "DOM Followup" })
+    );
+    expect(slugMatch.isNew).toBe(false);
+    expect(slugMatch.entity.profileId).toBe("1000222");
+    expect(slugMatch.entity.accountStatus).toBe("active");
+    expect(currentPipeline.getRecords()).toHaveLength(2);
   });
 });
