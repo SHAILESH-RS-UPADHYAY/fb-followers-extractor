@@ -7,3 +7,5 @@ export * from "./chunk-manager";
 export * from "./exporter";
 export * from "./pacing";
 export * from "./pipeline";
+export * from "./meta-export-importer";
+export * from "./coverage";
