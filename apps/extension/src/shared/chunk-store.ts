@@ -5,6 +5,7 @@ import type {
   FollowSelection,
   NormalizedTarget,
   RunStatus,
+  TargetLedgerEntry,
 } from "@fb-extractor/core";
 
 export interface StoredRunSummary {
@@ -20,6 +21,9 @@ export interface StoredRunSummary {
   totalChunks: number;
   blockReason: BlockReason | null;
   blockDetail: string | null;
+  authorizingAccount?: string;
+  targetLedger?: TargetLedgerEntry[];
+  importedSourcesCount?: number;
 }
 
 export interface StoredChunkRecord {

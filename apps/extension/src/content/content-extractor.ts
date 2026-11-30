@@ -1,5 +1,7 @@
 import {
+  classifyPrivacySignal,
   detectAccessGate,
+  detectFacebookHeaderSignals,
   extractRecordsFromDomCandidates,
   extractRecordsFromGraphqlPayload,
   scrubSensitiveText,
@@ -32,6 +34,7 @@ const ACTION_BUTTON_LABELS = new Set([
 interface ActiveScanSession {
   runId: string;
   target: NormalizedTarget;
+  targetIndex: number;
   scrollDelayMinMs: number;
   scrollDelayMaxMs: number;
   restEveryRecords: number;
@@ -234,6 +237,75 @@ function emitUniqueRecords(session: ActiveScanSession, records: FollowerRecord[]
   return fresh.length;
 }
 
+function unwrapPrimaryMainContainer(main: Element): Element {
+  let current: Element = main;
+  for (let depth = 0; depth < 4 && current.childElementCount === 1; depth++) {
+    const child = current.firstElementChild;
+    if (!child) break;
+    current = child;
+  }
+  return current;
+}
+
+function sampleHeaderAndBannerText(sliceChars = 2500): {
+  headerText: string;
+  bannerText: string;
+} {
+  const main = document.querySelector('[role="main"]');
+  if (!main) {
+    const fallback = (document.body?.textContent ?? "").slice(0, sliceChars);
+    return { headerText: fallback, bannerText: fallback };
+  }
+
+  const container = unwrapPrimaryMainContainer(main);
+  const children = Array.from(container.children);
+  if (children.length === 0) {
+    const text = (container.textContent ?? "").slice(0, sliceChars);
+    return { headerText: text, bannerText: text };
+  }
+
+  const topSlice = children
+    .slice(0, 6)
+    .map((el) => (el.textContent ?? "").slice(0, sliceChars))
+    .join(" ");
+  const tailElements =
+    children.length > 6 ? children.slice(-4) : [children[children.length - 1]!];
+  const bottomSlice = tailElements
+    .map((el) => (el.textContent ?? "").slice(-sliceChars))
+    .join(" ");
+  const alertText = Array.from(main.querySelectorAll('[role="alert"], [role="status"]'))
+    .slice(0, 5)
+    .map((el) => (el.textContent ?? "").slice(0, 500))
+    .join(" ");
+  const dialogText = (document.querySelector('[role="dialog"]')?.textContent ?? "").slice(0, 1000);
+
+  return {
+    headerText: topSlice.slice(0, sliceChars),
+    bannerText: `${topSlice} ${alertText} ${bottomSlice} ${dialogText}`.slice(0, sliceChars * 2),
+  };
+}
+
+function emitHeaderSignals(session: ActiveScanSession): void {
+  const { headerText, bannerText } = sampleHeaderAndBannerText();
+  const signals = detectFacebookHeaderSignals({
+    headerText,
+    bannerText,
+    followType: session.target.followType,
+  });
+
+  if (signals.reportedTotal !== null || signals.capNotice !== null) {
+    void chrome.runtime.sendMessage({
+      type: "TARGET_HEADER_SIGNALS",
+      payload: {
+        runId: session.runId,
+        targetIndex: session.targetIndex,
+        reportedTotal: signals.reportedTotal,
+        capNotice: signals.capNotice,
+      },
+    } satisfies ExtensionMessage);
+  }
+}
+
 function sampleGateText(): string {
   const main = document.querySelector('[role="main"]');
   const dialogText = document.querySelector('[role="dialog"]')?.textContent ?? "";
@@ -251,21 +323,27 @@ function checkGate(session: ActiveScanSession): boolean {
   const hasLoginForm = Boolean(
     document.querySelector('form[action*="login"], input[name="pass"], [name="login"]')
   );
+  const url = window.location.href;
   const bodyTextSnippet = sampleGateText();
-  const reason = detectAccessGate({
-    url: window.location.href,
+  const gateSignals = {
+    url,
     hasLoginForm,
     bodyTextSnippet,
-  });
+  };
+  const reason = detectAccessGate(gateSignals);
 
   if (reason) {
     session.stopped = true;
+    const privacyKind =
+      reason === "privacy_restricted" ? classifyPrivacySignal(gateSignals) : null;
     void chrome.runtime.sendMessage({
       type: "GATE_DETECTED",
       payload: {
         runId: session.runId,
         reason,
-        detail: scrubSensitiveText(`Detected ${reason} on ${window.location.href}`),
+        detail: scrubSensitiveText(`Detected ${reason} on ${url}`),
+        privacyKind,
+        extractedOnTarget: session.totalEmitted,
       },
     } satisfies ExtensionMessage);
     return true;
@@ -273,18 +351,49 @@ function checkGate(session: ActiveScanSession): boolean {
   return false;
 }
 
-function scrollFacebookContainers(): void {
+function findPrimaryScrollableContainer(main: Element | null): HTMLElement | null {
+  if (!main) return null;
+  const divs = Array.from(main.querySelectorAll<HTMLElement>("div"));
+  let best: HTMLElement | null = null;
+  let bestScrollRange = 0;
+
+  for (const el of divs) {
+    if (el.clientHeight <= 0 || el.scrollHeight <= el.clientHeight + 80) continue;
+    const overflowY = window.getComputedStyle(el).overflowY;
+    if (overflowY !== "auto" && overflowY !== "scroll" && overflowY !== "overlay") {
+      continue;
+    }
+    const range = el.scrollHeight - el.clientHeight;
+    if (range > bestScrollRange) {
+      bestScrollRange = range;
+      best = el;
+    }
+  }
+  return best;
+}
+
+function measureScrollHeight(): number {
+  const main = document.querySelector('[role="main"]');
+  const primaryContainer = findPrimaryScrollableContainer(main);
+  return document.documentElement.scrollHeight + (primaryContainer?.scrollHeight ?? 0);
+}
+
+function scrollFacebookContainers(allowFallbackNudge = false): void {
   const step = Math.max(480, Math.round(window.innerHeight * 0.85));
+  const main = document.querySelector('[role="main"]');
+  const primaryContainer = findPrimaryScrollableContainer(main);
+
+  if (
+    primaryContainer &&
+    primaryContainer.scrollTop + primaryContainer.clientHeight < primaryContainer.scrollHeight - 4
+  ) {
+    primaryContainer.scrollBy({ top: step, behavior: "smooth" });
+    return;
+  }
+
   window.scrollBy({ top: step, behavior: "smooth" });
 
-  const main = document.querySelector('[role="main"]');
-  if (main) {
-    const scrollables = Array.from(main.querySelectorAll<HTMLElement>("div")).filter(
-      (el) => el.scrollHeight > el.clientHeight + 80
-    );
-    for (const container of scrollables.slice(0, 3)) {
-      container.scrollBy({ top: step, behavior: "smooth" });
-    }
+  if (allowFallbackNudge && main) {
     const items = main.querySelectorAll('[role="listitem"], a[href]');
     const last = items[items.length - 1];
     if (last && "scrollIntoView" in last) {
@@ -295,22 +404,27 @@ function scrollFacebookContainers(): void {
 
 async function runScrollLoop(session: ActiveScanSession): Promise<void> {
   await sleep(900);
+  if (session.stopped || activeSession !== session) return;
+
+  if (checkGate(session)) return;
+  emitHeaderSignals(session);
 
   let idleCycles = 0;
-  let lastHeight = document.documentElement.scrollHeight;
+  let lastHeight = measureScrollHeight();
 
   while (!session.stopped && activeSession === session) {
     if (checkGate(session)) return;
 
+    const emittedAtCycleStart = session.totalEmitted;
     const domRecords = extractRecordsFromDomCandidates(scanDomCandidates(session), {
       followType: session.target.followType,
       sourceInput: session.target.sourceInput,
       sourceUrl: session.target.targetUrl,
       extractedAt: new Date().toISOString(),
     });
-    const addedFromDom = emitUniqueRecords(session, domRecords);
+    emitUniqueRecords(session, domRecords);
 
-    scrollFacebookContainers();
+    scrollFacebookContainers(idleCycles > 0);
 
     await cancellableSleep(
       randomBetween(session.scrollDelayMinMs, session.scrollDelayMaxMs),
@@ -342,11 +456,20 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
       } satisfies ExtensionMessage);
     }
 
-    const isLoadingSpinnerVisible = Boolean(
+    let isLoadingSpinnerVisible = Boolean(
       document.querySelector('[role="main"] [role="progressbar"], [aria-label*="Loading"]')
     );
-    const currentHeight = document.documentElement.scrollHeight;
-    if (currentHeight <= lastHeight && addedFromDom === 0 && !isLoadingSpinnerVisible) {
+    if (isLoadingSpinnerVisible) {
+      await cancellableSleep(1200, () => session.stopped || activeSession !== session);
+      if (session.stopped || activeSession !== session) return;
+      isLoadingSpinnerVisible = Boolean(
+        document.querySelector('[role="main"] [role="progressbar"], [aria-label*="Loading"]')
+      );
+    }
+
+    const currentHeight = measureScrollHeight();
+    const addedThisCycle = session.totalEmitted - emittedAtCycleStart;
+    if (currentHeight <= lastHeight && addedThisCycle === 0 && !isLoadingSpinnerVisible) {
       idleCycles++;
     } else {
       idleCycles = 0;
@@ -360,6 +483,7 @@ async function runScrollLoop(session: ActiveScanSession): Promise<void> {
         payload: {
           runId: session.runId,
           targetUrl: session.target.targetUrl,
+          extractedOnTarget: session.totalEmitted,
         },
       } satisfies ExtensionMessage);
       return;
@@ -393,6 +517,7 @@ const handleRuntimeMessage = (
     const session: ActiveScanSession = {
       runId: message.payload.runId,
       target: message.payload.target,
+      targetIndex: message.payload.targetIndex ?? 0,
       scrollDelayMinMs: message.payload.scrollDelayMinMs,
       scrollDelayMaxMs: message.payload.scrollDelayMaxMs,
       restEveryRecords: message.payload.restEveryRecords,

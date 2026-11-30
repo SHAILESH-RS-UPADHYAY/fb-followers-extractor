@@ -5,7 +5,9 @@ import type {
   NormalizedTarget,
   PacingMode,
   RunStatus,
+  TargetLedgerEntry,
 } from "@fb-extractor/core";
+import type { PrivacySignalKind } from "./target-ledger";
 
 export interface PersistedRunState {
   runId: string | null;
@@ -26,6 +28,10 @@ export interface PersistedRunState {
   pacingNote: string | null;
   maxIdleScrolls: number;
   offPanelQueuedCount?: number;
+  authorizingAccount?: string;
+  autoSkipPrivacy?: boolean;
+  targetLedger?: TargetLedgerEntry[];
+  currentTargetExtracted?: number;
   startedAt: string | null;
   updatedAt: string;
   lastError: string | null;
@@ -46,11 +52,14 @@ export type ExtensionMessage =
         restDurationMs: number;
         interTargetDelayMs: number;
         maxIdleScrolls: number;
+        authorizingAccount?: string;
+        autoSkipPrivacy?: boolean;
       };
     }
   | { type: "PAUSE_RUN" }
   | { type: "RESUME_RUN" }
   | { type: "STOP_RUN" }
+  | { type: "SKIP_TARGET" }
   | { type: "GET_RUN_STATE" }
   | {
       type: "EXTRACTED_BATCH";
@@ -60,6 +69,15 @@ export type ExtensionMessage =
         sourceInput: string;
         followType: FollowType;
         records: FollowerRecord[];
+      };
+    }
+  | {
+      type: "TARGET_HEADER_SIGNALS";
+      payload: {
+        runId: string;
+        targetIndex: number;
+        reportedTotal: number | null;
+        capNotice: string | null;
       };
     }
   | {
@@ -75,6 +93,8 @@ export type ExtensionMessage =
         runId: string;
         reason: BlockReason;
         detail: string;
+        privacyKind?: PrivacySignalKind | null;
+        extractedOnTarget?: number;
       };
     }
   | {
@@ -82,6 +102,7 @@ export type ExtensionMessage =
       payload: {
         runId: string;
         targetUrl: string;
+        extractedOnTarget?: number;
       };
     }
   | {
@@ -101,6 +122,7 @@ export type ExtensionMessage =
       payload: {
         runId: string;
         target: NormalizedTarget;
+        targetIndex?: number;
         scrollDelayMinMs: number;
         scrollDelayMaxMs: number;
         restEveryRecords: number;
