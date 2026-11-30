@@ -94,12 +94,17 @@ export function extractNormalizedHandleFromUrl(rawOrCanonicalUrl: string): strin
   return username || null;
 }
 
+function cleanUsername(username: string | null | undefined): string | null {
+  const cleaned = (username ?? "").trim().replace(/^@+/, "");
+  return cleaned || null;
+}
+
 function normalizeHandle(
   username: string | null | undefined,
   canonicalUrl: string
 ): string | null {
-  const normalizedUsername = (username ?? "").trim().replace(/^@+/, "").toLowerCase();
-  if (normalizedUsername) return normalizedUsername;
+  const cleaned = cleanUsername(username);
+  if (cleaned) return cleaned.toLowerCase();
   return extractNormalizedHandleFromUrl(canonicalUrl);
 }
 
@@ -214,11 +219,11 @@ function pushPreviousHandle(
   previousHandles: string[],
   candidate: string | null | undefined
 ): void {
-  const trimmed = candidate?.trim();
-  if (!trimmed) return;
-  const lower = trimmed.toLowerCase();
+  const cleaned = cleanUsername(candidate);
+  if (!cleaned) return;
+  const lower = cleaned.toLowerCase();
   if (!previousHandles.some((h) => h.toLowerCase() === lower)) {
-    previousHandles.push(trimmed);
+    previousHandles.push(cleaned);
   }
 }
 
@@ -267,6 +272,15 @@ export class AudiencePipeline {
     this.allowLocalhost = Boolean(options.allowLocalhost);
   }
 
+  private canMatchHandleCandidate(incomingId: string, candidateIndex: number): boolean {
+    const existing = this.entities[candidateIndex];
+    if (!existing) return false;
+    if (isImmutableNumericId(incomingId) && isImmutableNumericId(existing.profileId)) {
+      return existing.profileId.trim() === incomingId;
+    }
+    return true;
+  }
+
   private lookupEntityIndex(
     profileId: string,
     handle: string | null,
@@ -281,24 +295,15 @@ export class AudiencePipeline {
       }
     }
 
-    if (handle) {
-      const byH = this.byHandle.get(handleIndexKey(handle));
-      if (byH !== undefined) {
-        return { index: byH, matchedBy: "handle" };
-      }
-    }
+    const candidateKeys: string[] = [];
+    if (handle) candidateKeys.push(handleIndexKey(handle));
+    if (urlHandle && urlHandle !== handle) candidateKeys.push(handleIndexKey(urlHandle));
+    if (urlKey) candidateKeys.push(urlKey);
 
-    if (urlHandle && urlHandle !== handle) {
-      const byUrlHandle = this.byHandle.get(handleIndexKey(urlHandle));
-      if (byUrlHandle !== undefined) {
-        return { index: byUrlHandle, matchedBy: "handle" };
-      }
-    }
-
-    if (urlKey) {
-      const byUrl = this.byHandle.get(urlKey);
-      if (byUrl !== undefined) {
-        return { index: byUrl, matchedBy: "handle" };
+    for (const key of candidateKeys) {
+      const candidateIndex = this.byHandle.get(key);
+      if (candidateIndex !== undefined && this.canMatchHandleCandidate(trimmedId, candidateIndex)) {
+        return { index: candidateIndex, matchedBy: "handle" };
       }
     }
 
@@ -323,30 +328,41 @@ export class AudiencePipeline {
       this.byProfileId.set(trimmedId, index);
     }
 
-    const handlesToIndex = [
-      primaryHandle,
-      urlHandle,
-      ...entity.previousHandles,
-      ...extraHandles,
-    ];
-    for (const h of handlesToIndex) {
-      const normalized = h?.trim().replace(/^@+/, "").toLowerCase();
+    // Current active handles & canonical URL always bind to the current owner.
+    for (const h of [primaryHandle, urlHandle]) {
+      const normalized = cleanUsername(h)?.toLowerCase();
       if (normalized) {
         this.byHandle.set(handleIndexKey(normalized), index);
       }
     }
+    if (urlKey) {
+      this.byHandle.set(urlKey, index);
+    }
 
-    const urlsToIndex = [canonicalUrl, ...extraUrls];
-    for (const rawUrl of urlsToIndex) {
+    // Historical aliases bind only when uncontested so reclaimed handles keep their active owner.
+    for (const h of [...entity.previousHandles, ...extraHandles]) {
+      const normalized = cleanUsername(h)?.toLowerCase();
+      if (normalized) {
+        const key = handleIndexKey(normalized);
+        if (!this.byHandle.has(key)) {
+          this.byHandle.set(key, index);
+        }
+      }
+    }
+
+    for (const rawUrl of extraUrls) {
       if (!rawUrl) continue;
       const canon = safeCanonicalizeUrl(rawUrl, allowLocalhost);
       const key = compactCanonicalUrlKey(canon);
-      if (key) {
+      if (key && !this.byHandle.has(key)) {
         this.byHandle.set(key, index);
       }
       const extracted = extractNormalizedHandleFromUrl(canon);
       if (extracted) {
-        this.byHandle.set(handleIndexKey(extracted), index);
+        const extractedKey = handleIndexKey(extracted);
+        if (!this.byHandle.has(extractedKey)) {
+          this.byHandle.set(extractedKey, index);
+        }
       }
     }
   }
@@ -404,6 +420,7 @@ export class AudiencePipeline {
       const entity: CanonicalAudienceRecord = {
         ...record,
         profileId: trimmedId,
+        username: cleanUsername(record.username),
         url: canonicalUrl,
         entityKey: computeEntityKey(trimmedId, incomingHandle, urlKey),
         platform: "facebook",
@@ -428,8 +445,8 @@ export class AudiencePipeline {
 
     const entity = this.entities[match.index]!;
     const existingCanonicalUrl = safeCanonicalizeUrl(entity.url, allowLocalhost) || entity.url;
-    const existingUsername = entity.username?.trim() || null;
-    const existingHandle = existingUsername ? existingUsername.toLowerCase() : null;
+    const existingUsername = cleanUsername(entity.username);
+    const existingHandle = normalizeHandle(existingUsername, "");
     let renamed = false;
 
     if (match.matchedBy === "handle") {
@@ -450,16 +467,22 @@ export class AudiencePipeline {
       incomingHandle !== existingHandle
     ) {
       pushPreviousHandle(entity.previousHandles, existingUsername);
-      entity.username = record.username?.trim() || extractUsernameFromUrl(canonicalUrl) || existingUsername;
+      entity.username =
+        cleanUsername(record.username) ??
+        cleanUsername(extractUsernameFromUrl(canonicalUrl)) ??
+        existingUsername;
       entity.url = canonicalUrl;
       entity.accountStatus = "renamed";
       renamed = true;
     } else if (existingUsername === null && incomingHandle !== null) {
       // Handle enrichment (e.g., profile.php?id=... enriched with vanity handle) without false rename.
-      entity.username = record.username?.trim() || extractUsernameFromUrl(canonicalUrl);
+      entity.username =
+        cleanUsername(record.username) ?? cleanUsername(extractUsernameFromUrl(canonicalUrl));
       if (canonicalUrl && (!existingCanonicalUrl || existingCanonicalUrl.includes("/profile.php"))) {
         entity.url = canonicalUrl;
       }
+    } else if (entity.username !== existingUsername) {
+      entity.username = existingUsername;
     }
 
     if (entity.accountStatus === "missing_or_deleted") {
@@ -548,8 +571,11 @@ export class AudiencePipeline {
         const current = this.entities[match.index]!;
         const currentCanonicalUrl =
           safeCanonicalizeUrl(current.url, allowLocalhost) || current.url;
-        const currentUsername = current.username?.trim() || null;
-        const currentHandle = currentUsername ? currentUsername.toLowerCase() : null;
+        const currentUsername = cleanUsername(current.username);
+        const currentHandle = normalizeHandle(currentUsername, "");
+        if (current.username !== currentUsername) {
+          current.username = currentUsername;
+        }
 
         if (match.matchedBy === "handle") {
           this.upgradeProfileIdIfNeeded(match.index, current, baseId, baseHandle, baseUrlKey);
@@ -560,15 +586,16 @@ export class AudiencePipeline {
           isImmutableNumericId(baseId) &&
           isImmutableNumericId(current.profileId);
 
+        const cleanedBaseUsername = cleanUsername(baseRecord.username);
         if (
           matchedByImmutableId &&
-          baseRecord.username?.trim() &&
+          cleanedBaseUsername !== null &&
           currentUsername !== null &&
           currentHandle !== null &&
           baseHandle !== null &&
           baseHandle !== currentHandle
         ) {
-          pushPreviousHandle(current.previousHandles, baseRecord.username);
+          pushPreviousHandle(current.previousHandles, cleanedBaseUsername);
         }
 
         for (const prev of baseRecord.previousHandles) {
@@ -594,7 +621,7 @@ export class AudiencePipeline {
           match.index,
           current,
           allowLocalhost,
-          [baseRecord.username, ...baseRecord.previousHandles],
+          [cleanedBaseUsername, ...baseRecord.previousHandles],
           [baseCanonicalUrl, currentCanonicalUrl]
         );
         continue;
@@ -602,6 +629,11 @@ export class AudiencePipeline {
 
       // Absent from current pipeline: preserve untouched on capped runs, mark missing only on uncapped runs.
       const cloned = cloneCanonicalRecord(baseRecord);
+      cloned.username = cleanUsername(baseRecord.username);
+      cloned.previousHandles = [];
+      for (const prev of baseRecord.previousHandles) {
+        pushPreviousHandle(cloned.previousHandles, prev);
+      }
       cloned.url = baseCanonicalUrl;
       cloned.entityKey = computeEntityKey(cloned.profileId, baseHandle, baseUrlKey);
       cloned.provenance = [];

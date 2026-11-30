@@ -234,5 +234,20 @@ describe("exporter", () => {
     expect(Array.isArray(parsedCanonicalFlat)).toBe(true);
     expect(parsedCanonicalFlat).toHaveLength(2);
     expect(parsedCanonicalFlat[0].entityKey).toBe("fb:id:10000123");
+
+    // Defense-in-depth: audited CSV redacts accidental leaked cookie/bearer secrets in authorizingAccount
+    const dirtyCanonical: CanonicalAudienceRecord = {
+      ...canonicalRecords[0]!,
+      provenance: [
+        {
+          ...canonicalRecords[0]!.provenance[0]!,
+          authorizingAccount: "operator xs=leaked_xs_val Bearer secret_bearer_token",
+        },
+      ],
+    };
+    const dirtyCsv = serializeAuditedRecordsToCsv([dirtyCanonical]);
+    expect(dirtyCsv).not.toContain("leaked_xs_val");
+    expect(dirtyCsv).not.toContain("secret_bearer_token");
+    expect(dirtyCsv).toContain("operator xs=[REDACTED] Bearer [REDACTED]");
   });
 });

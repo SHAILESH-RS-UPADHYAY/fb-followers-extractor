@@ -430,4 +430,114 @@ describe("AudiencePipeline", () => {
     expect(first.provenance[0]?.authorizingAccount).not.toContain("secret_token");
     expect(first.provenance[0]?.authorizingAccount).toContain("[REDACTED]");
   });
+
+  it("keeps distinct immutable numeric profileIds separate even when they share a reclaimed handle", () => {
+    const pipeline = new AudiencePipeline();
+
+    pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ collectedAt: "2026-11-01T00:00:00.000Z" })
+    );
+
+    const renamed = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "john.new",
+        url: "https://www.facebook.com/john.new",
+      }),
+      makeProvenance({ sourceLabel: "Run 2", collectedAt: "2026-11-10T00:00:00.000Z" })
+    );
+    expect(renamed.renamed).toBe(true);
+
+    // Different immutable numeric user claims the reclaimed @john.doe handle
+    const newOwner = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000222",
+        username: "@john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ sourceLabel: "Run 3", collectedAt: "2026-11-20T00:00:00.000Z" })
+    );
+
+    expect(newOwner.isNew).toBe(true);
+    expect(newOwner.renamed).toBe(false);
+    expect(newOwner.entity.profileId).toBe("1000222");
+    expect(newOwner.entity.username).toBe("john.doe");
+
+    const records = pipeline.getRecords();
+    expect(records).toHaveLength(2);
+    expect(records.map((r) => r.profileId)).toEqual(["1000111", "1000222"]);
+
+    // Subsequent observation of 1000111 keeps both entities distinct and ownership accurate
+    const subsequentFirst = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "john.new",
+        url: "https://www.facebook.com/john.new",
+      }),
+      makeProvenance({ sourceLabel: "Run 4", collectedAt: "2026-11-25T00:00:00.000Z" })
+    );
+    expect(subsequentFirst.isNew).toBe(false);
+    expect(subsequentFirst.entity.profileId).toBe("1000111");
+
+    // Slug-only lookup for john.doe resolves to current active owner 1000222, not 1000111
+    const slugActiveOwner = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "john.doe",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ sourceLabel: "Run 5", collectedAt: "2026-11-26T00:00:00.000Z" })
+    );
+    expect(slugActiveOwner.isNew).toBe(false);
+    expect(slugActiveOwner.entity.profileId).toBe("1000222");
+  });
+
+  it("normalizes @-prefixed usernames consistently without triggering false renames", () => {
+    const pipeline = new AudiencePipeline();
+
+    const first = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "@john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ sourceLabel: "Run 1" })
+    );
+    expect(first.isNew).toBe(true);
+    expect(first.entity.username).toBe("john.doe");
+
+    const second = pipeline.ingest(
+      makeFollowerRecord({
+        profileId: "1000111",
+        username: "john.doe",
+        url: "https://www.facebook.com/john.doe",
+      }),
+      makeProvenance({ sourceLabel: "Run 2" })
+    );
+    expect(second.isNew).toBe(false);
+    expect(second.renamed).toBe(false);
+    expect(second.entity.username).toBe("john.doe");
+    expect(second.entity.accountStatus).toBe("active");
+    expect(second.entity.previousHandles).toEqual([]);
+
+    // Also verify @-prefix handling during reconcileBaseline
+    const baselineWithAt: CanonicalAudienceRecord[] = [
+      {
+        ...first.entity,
+        username: "@john.doe",
+      },
+    ];
+    const reconciled = pipeline.reconcileBaseline(baselineWithAt, {
+      pullWasCapped: false,
+      reconciledAt: "2026-11-30T12:00:00.000Z",
+    });
+    expect(reconciled).toEqual({ matched: 1, markedMissing: 0 });
+    expect(pipeline.getRecords()[0]?.accountStatus).toBe("active");
+    expect(pipeline.getRecords()[0]?.previousHandles).toEqual([]);
+  });
 });
